@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "alert-api.fullname" . }}
+  labels:
+    {{- include "alert-api.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "alert-api.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/scripts: {{ include (print $.Template.BasePath "/configmap-script.yaml") . | sha256sum }}
+        checksum/rbac: {{ include (print $.Template.BasePath "/configmap-rbac.yaml") . | sha256sum }}
+      labels:
+        {{- include "alert-api.selectorLabels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c"]
+          args:
+            - |
+              pip install --no-cache-dir --quiet {{ .Values.pipPackages }} &&
+              cd /app && uvicorn main:app --host 0.0.0.0 --port {{ .Values.service.port }}
+          ports:
+            - containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          env:
+            - name: DB_PATH
+              value: {{ .Values.database.path | quote }}
+            - name: JWT_SECRET
+              value: {{ .Values.auth.jwtSecret | quote }}
+            {{- if .Values.auth.pollerApiKey }}
+            - name: POLLER_API_KEY
+              value: {{ .Values.auth.pollerApiKey | quote }}
+            {{- end }}
+            - name: TOKEN_EXPIRY_HOURS
+              value: {{ .Values.auth.tokenExpiryHours | quote }}
+            - name: INVITE_EXPIRY_HOURS
+              value: {{ .Values.invite.expiryHours | quote }}
+            {{- if .Values.smtp.host }}
+            - name: SMTP_HOST
+              value: {{ .Values.smtp.host | quote }}
+            - name: SMTP_PORT
+              value: {{ .Values.smtp.port | quote }}
+            - name: SMTP_USER
+              value: {{ .Values.smtp.user | quote }}
+            - name: SMTP_PASSWORD
+              value: {{ .Values.smtp.password | quote }}
+            - name: SMTP_FROM
+              value: {{ .Values.smtp.from | quote }}
+            - name: SMTP_TLS
+              value: {{ .Values.smtp.tls | quote }}
+            {{- end }}
+            {{- if .Values.appBaseUrl }}
+            - name: APP_BASE_URL
+              value: {{ .Values.appBaseUrl | quote }}
+            {{- end }}
+            - name: AGENT_TABS
+              value: {{ .Values.agentTabs | toJson | quote }}
+            - name: RBAC_CONFIG_PATH
+              value: "/config/rbac.json"
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.readinessProbe.path }}
+              port: {{ .Values.service.port }}
+            initialDelaySeconds: {{ .Values.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.livenessProbe.path }}
+              port: {{ .Values.service.port }}
+            initialDelaySeconds: {{ .Values.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.livenessProbe.periodSeconds }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: api-scripts
+              mountPath: /app
+            - name: rbac-config
+              mountPath: /config
+            {{- if .Values.persistence.enabled }}
+            - name: data
+              mountPath: {{ dir .Values.database.path }}
+            {{- end }}
+      volumes:
+        - name: api-scripts
+          configMap:
+            name: {{ include "alert-api.fullname" . }}-script
+        - name: rbac-config
+          configMap:
+            name: {{ include "alert-api.fullname" . }}-rbac
+        {{- if .Values.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "alert-api.fullname" .)) }}
+        {{- end }}

@@ -1,0 +1,110 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "openclaw-poller.fullname" . }}
+  labels:
+    {{- include "openclaw-poller.labels" . | nindent 4 }}
+    app.kubernetes.io/component: pipeline
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  concurrencyPolicy: {{ .Values.cronJob.concurrencyPolicy }}
+  successfulJobsHistoryLimit: {{ .Values.cronJob.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.cronJob.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "openclaw-poller.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: pipeline
+    spec:
+      ttlSecondsAfterFinished: {{ .Values.cronJob.ttlSecondsAfterFinished }}
+      backoffLimit: {{ .Values.cronJob.backoffLimit }}
+      template:
+        metadata:
+          labels:
+            {{- include "openclaw-poller.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: pipeline
+        spec:
+          {{- if .Values.alertmanager.hostAlias.enabled }}
+          hostAliases:
+            - ip: {{ .Values.alertmanager.hostAlias.ip | quote }}
+              hostnames:
+                - {{ .Values.alertmanager.hostAlias.hostname | quote }}
+          {{- end }}
+          restartPolicy: {{ .Values.cronJob.restartPolicy }}
+          containers:
+            - name: pipeline
+              image: "{{ .Values.pipeline.image.repository }}:{{ .Values.pipeline.image.tag }}"
+              imagePullPolicy: {{ .Values.pipeline.image.pullPolicy }}
+              command: ["sh", "-c"]
+              args:
+                - |
+                  pip install --quiet {{ .Values.pipeline.pipPackages }} &&
+                  python /scripts/pipeline.py
+              env:
+                # ── Alertmanager ──
+                - name: ALERTMANAGER_URL
+                  value: {{ .Values.alertmanager.url | quote }}
+                - name: AM_USERNAME
+                  value: {{ .Values.alertmanager.username | quote }}
+                - name: AM_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "openclaw-poller.secretName" . }}
+                      key: AM_PASSWORD
+                # ── Dashboard API ──
+                - name: DASHBOARD_URL
+                  value: "http://{{ .Values.dashboard.serviceName }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.dashboard.port }}"
+                # ── OpenClaw Gateway ──
+                - name: OPENCLAW_GATEWAY_URL
+                  value: "ws://{{ include "openclaw-poller.fullname" . }}-gateway.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.gateway.port }}"
+                - name: OPENCLAW_AUTH_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "openclaw-poller.secretName" . }}
+                      key: GATEWAY_TOKEN
+                      optional: true
+                # ── Agent config (JSON) ──
+                - name: AGENT_CONFIG
+                  value: {{ .Values.agents | toJson | quote }}
+                - name: CLASSIFIER_AGENT
+                  value: {{ .Values.classifierAgent | quote }}
+                # ── LLM provider creds ──
+                - name: AZURE_OPENAI_ENDPOINT
+                  value: {{ .Values.providers.azure.endpoint | quote }}
+                - name: AZURE_API_VERSION
+                  value: {{ .Values.providers.azure.apiVersion | quote }}
+                - name: AZURE_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "openclaw-poller.secretName" . }}
+                      key: AZURE_API_KEY
+                      optional: true
+                - name: OPENAI_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "openclaw-poller.secretName" . }}
+                      key: OPENAI_API_KEY
+                      optional: true
+                - name: OLLAMA_BASE_URL
+                  value: {{ .Values.providers.ollama.baseUrl | quote }}
+                # ── Observability ──
+                - name: COST_TRACKING
+                  value: {{ .Values.observability.costTracking | quote }}
+                {{- if .Values.observability.otel.enabled }}
+                - name: OTEL_ENDPOINT
+                  value: {{ .Values.observability.otel.endpoint | quote }}
+                {{- end }}
+              resources:
+                {{- toYaml .Values.pipeline.resources | nindent 16 }}
+              volumeMounts:
+                - name: pipeline-script
+                  mountPath: /scripts
+                - name: prompts
+                  mountPath: /prompts
+          volumes:
+            - name: pipeline-script
+              configMap:
+                name: {{ include "openclaw-poller.fullname" . }}-pipeline
+            - name: prompts
+              configMap:
+                name: {{ include "openclaw-poller.fullname" . }}-prompts

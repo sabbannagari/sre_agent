@@ -1,0 +1,144 @@
+# ============================================================================
+# SRE Dashboard — OpenClaw Poller
+# ============================================================================
+# Replaces the LangGraph poller with OpenClaw gateway + openclaw-sdk pipeline.
+# Two workloads:
+#   1. Gateway  — long-running Deployment (Node.js)
+#   2. Pipeline — CronJob that connects to the gateway and runs the alert flow
+
+# ── OpenClaw Gateway ────────────────────────────────────────────────────────
+gateway:
+  image:
+    repository: ghcr.io/openclaw/openclaw
+    tag: "latest"
+    pullPolicy: IfNotPresent
+  replicas: 1
+  port: 18789
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: 1500m
+      memory: 3Gi
+  persistence:
+    size: 2Gi
+    storageClass: ""
+  # Extra env vars injected into the gateway pod
+  extraEnv: {}
+
+# ── Pipeline Runner (CronJob) ──────────────────────────────────────────────
+pipeline:
+  image:
+    repository: python
+    tag: "3.12-slim"
+    pullPolicy: IfNotPresent
+  # Python packages installed at container start
+  pipPackages: "openclaw-sdk pydantic requests"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 256Mi
+
+# ── CronJob schedule ───────────────────────────────────────────────────────
+schedule: "*/6 * * * *"
+
+cronJob:
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 1
+  restartPolicy: Never
+
+# ── Alertmanager ───────────────────────────────────────────────────────────
+alertmanager:
+  url: "https://{{ALERTMANAGER_HOSTNAME}}/api/v2/alerts"
+  username: "openwebui-reader"
+  hostAlias:
+    enabled: true
+    ip: "{{ALERTMANAGER_IP}}"
+    hostname: "{{ALERTMANAGER_HOSTNAME}}"
+
+# ── Dashboard API (internal K8s service) ───────────────────────────────────
+dashboard:
+  serviceName: "alert-api"
+  port: 8000
+
+# ── Agent definitions ─────────────────────────────────────────────────────
+# Each entry here becomes an OpenClaw skill automatically.
+# To add a new agent:
+#   1. Add an entry below with provider, model, temperature, maxTokens
+#   2. Create a matching prompt file in prompts/<name>
+#   3. If it's a resolver, update the classifier prompt to know about it
+#
+# The classifier routes alerts to resolvers. All other agents are resolvers.
+classifierAgent: "classify"
+
+agents:
+  classify:
+    description: "Routes alerts to the correct specialist agent"
+    provider: "azure"
+    model: "{{AZURE_OPENAI_DEPLOYMENT}}"
+    temperature: 0.2
+    maxTokens: 100
+    prompt: "classify"
+    tags:
+      - classifier
+      - routing
+
+  sre:
+    description: "SRE resolver — infrastructure and platform alerts"
+    provider: "azure"
+    model: "{{AZURE_OPENAI_DEPLOYMENT}}"
+    temperature: 0.3
+    maxTokens: 4000
+    prompt: "sre"
+    tags:
+      - resolver
+      - infrastructure
+
+  qa:
+    description: "QA resolver — CI/CD, jobs, and application alerts"
+    provider: "azure"
+    model: "{{AZURE_OPENAI_DEPLOYMENT}}"
+    temperature: 0.3
+    maxTokens: 4000
+    prompt: "qa"
+    tags:
+      - resolver
+      - application
+
+# ── LLM provider connection details ───────────────────────────────────────
+providers:
+  azure:
+    endpoint: "{{AZURE_OPENAI_ENDPOINT}}"
+    apiVersion: "2025-01-01-preview"
+  ollama:
+    baseUrl: "http://ollama.default.svc.cluster.local:11434"
+
+# ── Secrets ────────────────────────────────────────────────────────────────
+secrets:
+  existingSecret: ""
+  secretName: "openclaw-poller-creds"
+  create:
+    AM_PASSWORD: ""
+    AZURE_API_KEY: ""
+    OPENAI_API_KEY: ""
+    GATEWAY_TOKEN: "{{GATEWAY_TOKEN}}"
+
+# ── Observability ──────────────────────────────────────────────────────────
+observability:
+  # Print per-run cost summary to stdout
+  costTracking: true
+  # Emit OpenTelemetry traces (requires otel collector)
+  otel:
+    enabled: false
+    endpoint: ""
+
+# ── Override names ─────────────────────────────────────────────────────────
+nameOverride: ""
+fullnameOverride: ""

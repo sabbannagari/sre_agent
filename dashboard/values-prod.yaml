@@ -1,0 +1,14 @@
+# Production overrides for Agentic Alert Dashboard UI
+
+fullnameOverride: "alert-dashboard"
+
+ingress:
+  host: {{APP_HOSTNAME}}
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi

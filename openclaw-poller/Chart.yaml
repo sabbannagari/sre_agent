@@ -1,0 +1,10 @@
+apiVersion: v2
+name: openclaw-poller
+description: >-
+  SRE Dashboard - OpenClaw Agent Poller.
+  Replaces the LangGraph poller with an OpenClaw gateway + pipeline.
+  Fetches alerts from Alertmanager, classifies via AI, generates remediation,
+  caches runbooks, tracks cost/tokens, and pushes to the dashboard API.
+type: application
+version: 0.2.0
+appVersion: "2.0.0"

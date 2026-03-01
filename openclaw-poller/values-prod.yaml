@@ -1,0 +1,36 @@
+# ============================================================================
+# Production overrides for OpenClaw Poller
+# Usage: helm upgrade --install openclaw-poller ./openclaw-poller \
+#          -f ./openclaw-poller/values.yaml -f ./openclaw-poller/values-prod.yaml
+# ============================================================================
+
+schedule: "*/6 * * * *"
+
+alertmanager:
+  url: "https://{{ALERTMANAGER_HOSTNAME}}/api/v2/alerts"
+  username: "openwebui-reader"
+  hostAlias:
+    enabled: true
+    ip: "172.205.3.69"
+    hostname: "{{ALERTMANAGER_HOSTNAME}}"
+
+dashboard:
+  serviceName: "alert-api"
+  port: 8000
+
+gateway:
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: 1500m
+      memory: 3Gi
+  persistence:
+    size: 2Gi
+
+secrets:
+  existingSecret: "alert-poller-creds"
+
+observability:
+  costTracking: true

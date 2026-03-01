@@ -1,0 +1,85 @@
+# Agentic Alert API Configuration
+
+# -- Container image
+image:
+  repository: python
+  tag: "3.12-slim"
+  pullPolicy: IfNotPresent
+
+# -- Service port (internal ClusterIP, consumed by the dashboard ingress)
+service:
+  port: 8000
+  type: ClusterIP
+
+# -- Persistent storage for SQLite database
+persistence:
+  enabled: true
+  size: 500Mi
+  accessModes:
+    - ReadWriteOnce
+  existingClaim: ""
+
+# -- Database configuration
+database:
+  path: "/data/alerts.db"
+
+# -- Authentication / session
+auth:
+  jwtSecret: "agentic-default-jwt-secret-change-me"
+  pollerApiKey: ""
+  tokenExpiryHours: 24
+
+# -- Invitation settings
+invite:
+  expiryHours: 48
+
+# -- SMTP (env-var fallback for email invitations, also configurable via admin UI)
+smtp:
+  host: ""
+  port: 587
+  user: ""
+  password: ""
+  from: ""
+  tls: "true"
+
+# -- Application base URL for invite links
+appBaseUrl: ""
+
+# -- Agent tabs shown in the dashboard UI
+# Each entry needs: name (display label), key (matches 'agent' column in alerts DB)
+agentTabs:
+  - name: "SRE Agent"
+    key: "SREAgent"
+  - name: "QA Agent"
+    key: "QAAutomationAgent"
+
+# -- Python packages installed at startup
+pipPackages: "fastapi uvicorn pyjwt httpx pydantic"
+
+# -- Replica count
+replicaCount: 1
+
+# -- Pod resources
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# -- Readiness probe
+readinessProbe:
+  path: /api/health
+  initialDelaySeconds: 15
+  periodSeconds: 10
+
+# -- Liveness probe
+livenessProbe:
+  path: /api/health
+  initialDelaySeconds: 20
+  periodSeconds: 30
+
+# -- Override names
+nameOverride: ""
+fullnameOverride: ""

@@ -1,0 +1,25 @@
+# Production overrides for Agentic Alert API
+
+fullnameOverride: "alert-api"
+
+auth:
+  jwtSecret: "agentic-prod-jwt-s3cret-2025"
+  pollerApiKey: ""
+  tokenExpiryHours: 24
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+persistence:
+  existingClaim: "alert-dashboard-data"
+  size: 1Gi
+
+invite:
+  expiryHours: 48
+
+appBaseUrl: "https://{{APP_HOSTNAME}}"

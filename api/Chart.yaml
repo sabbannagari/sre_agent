@@ -1,0 +1,6 @@
+apiVersion: v2
+name: alert-api
+description: Agentic Alert Dashboard API - FastAPI backend serving alert management, runbook storage, and stats endpoints.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

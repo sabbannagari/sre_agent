@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "alert-api.fullname" . }}-script
+  labels:
+    {{- include "alert-api.labels" . | nindent 4 }}
+data:
+{{- range $path, $_ := .Files.Glob "app/**.py" }}
+  {{ base $path }}: |
+{{ $.Files.Get $path | indent 4 }}
+{{- end }}

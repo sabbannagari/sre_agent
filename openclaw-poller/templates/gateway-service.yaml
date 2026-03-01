@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "openclaw-poller.fullname" . }}-gateway
+  labels:
+    {{- include "openclaw-poller.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  type: ClusterIP
+  ports:
+    - name: ws
+      port: {{ .Values.gateway.port }}
+      targetPort: ws
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: {{ include "openclaw-poller.name" . }}-gateway
+    app.kubernetes.io/instance: {{ .Release.Name }}

@@ -1,0 +1,1852 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agentic Alert Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Wix+Madefor+Display:wght@400;500;600;700;800&family=Wix+Madefor+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body { background: #f8fafc; font-family: 'Wix Madefor Text', sans-serif; margin: 0; color: #080943; }
+    h1,h2,h3,h4 { font-family: 'Wix Madefor Display', sans-serif; }
+    .header-bar { background: #080943; }
+    @keyframes fadeIn { from{opacity:0;transform:translateY(4px)} to{opacity:1;transform:translateY(0)} }
+    .fade-in { animation: fadeIn 0.2s ease-out; }
+    .scrollbar-thin::-webkit-scrollbar { width: 5px; }
+    .scrollbar-thin::-webkit-scrollbar-track { background: #f9fafb; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: #8AF0E6; border-radius: 3px; }
+    .md-content h2 { font-family:'Wix Madefor Display',sans-serif; color:#080943; font-size:14px; font-weight:700; margin:10px 0 4px; border-bottom:1px solid #e5e7eb; padding-bottom:4px; }
+    .md-content h3 { font-family:'Wix Madefor Display',sans-serif; color:#080943; font-size:13px; font-weight:600; margin:8px 0 3px; }
+    .md-content p { color:#1f2937; font-size:12px; margin:3px 0; line-height:1.6; }
+    .md-content strong { color:#080943; }
+    .md-content ul, .md-content ol { color:#1f2937; font-size:12px; padding-left:16px; margin:3px 0; }
+    .md-content li { margin: 2px 0; }
+    .md-content hr { border-color:#e5e7eb; margin:8px 0; }
+    .md-content pre { position:relative; background:#080943; border-radius:6px; padding:10px 14px; margin:6px 0; overflow-x:auto; }
+    .md-content code { font-family:'JetBrains Mono','Fira Code',Consolas,monospace; font-size:11px; color:#8AF0E6; }
+    .md-content pre code { display:block; white-space:pre; }
+    .md-content :not(pre) > code { background:#e0faf6; color:#080943; padding:1px 5px; border-radius:3px; font-size:11px; }
+    .copy-btn { position:absolute; top:6px; right:6px; background:#00BFFF; color:#fff; border:none; border-radius:4px; padding:2px 8px; font-size:10px; cursor:pointer; opacity:0.8; }
+    .copy-btn:hover { opacity:1; }
+    .card-critical { border-left: 4px solid #ef4444; }
+    .card-warning { border-left: 4px solid #f59e0b; }
+    .card-info { border-left: 4px solid #10b981; }
+  </style>
+</head>
+<body class="text-gray-900">
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useCallback, useMemo } = React;
+
+    /* ================================================================
+       AgenticApi — centralised, Swagger-aligned API client
+       ================================================================ */
+    class AgenticApi {
+      constructor(base) { this.base = base; }
+
+      async _fetch(path, opts = {}) {
+        const res = await fetch(this.base + path, {
+          credentials: 'include',
+          ...opts,
+          headers: { 'Content-Type': 'application/json', ...opts.headers },
+        });
+        if (res.status === 401) {
+          window.dispatchEvent(new Event('agentic:unauthorized'));
+          return Promise.reject({ status: 401, detail: 'Unauthorized' });
+        }
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: res.statusText }));
+          const rbacErr = err.error || null;
+          if (rbacErr && rbacErr.code) {
+            window.dispatchEvent(new CustomEvent('agentic:rbac-error', { detail: rbacErr }));
+          }
+          return Promise.reject({ status: res.status, ...err, rbac: rbacErr });
+        }
+        return res.json();
+      }
+
+      // Auth
+      me()                         { return this._fetch('/auth/me'); }
+      providers()                  { return this._fetch('/auth/providers'); }
+      login(email, password)       { return this._fetch('/auth/login', { method:'POST', body:JSON.stringify({ email, password }) }); }
+      setup(data)                  { return this._fetch('/auth/setup', { method:'POST', body:JSON.stringify(data) }); }
+      logout()                     { return this._fetch('/auth/logout', { method:'POST' }); }
+
+      // Alerts
+      getRuns(params)              { const p = Object.fromEntries(Object.entries(params).filter(([_,v])=>v!=null&&v!=='')); return this._fetch('/runs?' + new URLSearchParams(p)); }
+      getAlerts(params)            { const p = Object.fromEntries(Object.entries(params).filter(([_,v])=>v!=null&&v!=='')); return this._fetch('/alerts?' + new URLSearchParams(p)); }
+      getAlert(id)                 { return this._fetch('/alerts/' + id); }
+      resolveAlert(id, resolution) { return this._fetch('/alerts/' + id + '/resolve', { method:'POST', body:JSON.stringify({ resolution }) }); }
+      updateAlert(id, data)        { return this._fetch('/alerts/' + id, { method:'PATCH', body:JSON.stringify(data) }); }
+
+      // Runbooks
+      getRunbooks(params)          { const p = params ? Object.fromEntries(Object.entries(params).filter(([_,v])=>v!=null&&v!=='')) : {}; return this._fetch('/runbooks?' + new URLSearchParams(p)); }
+      updateRunbook(name, data)    { return this._fetch('/runbook/' + encodeURIComponent(name), { method:'PATCH', body:JSON.stringify(data) }); }
+
+      // Stats
+      getStats(params)             { const p = params ? Object.fromEntries(Object.entries(params).filter(([_,v])=>v!=null&&v!=='')) : {}; return this._fetch('/stats?' + new URLSearchParams(p)); }
+
+      // Agents
+      getAgents()                  { return this._fetch('/agents'); }
+      getConfiguredAgentTabs()     { return this._fetch('/config/agents'); }
+      saveAgent(data)              { return this._fetch('/agents', { method:'POST', body:JSON.stringify(data) }); }
+      deleteAgent(name)            { return this._fetch('/agents/' + encodeURIComponent(name), { method:'DELETE' }); }
+      exportValues()               { return this._fetch('/agents/export/values'); }
+
+      // Users (admin)
+      getUsers()                   { return this._fetch('/auth/users'); }
+      inviteUser(data)             { return this._fetch('/auth/users/invite', { method:'POST', body:JSON.stringify(data) }); }
+      getInvitations()             { return this._fetch('/auth/users/invitations'); }
+      revokeInvitation(id)         { return this._fetch('/auth/users/invitations/' + id, { method:'DELETE' }); }
+      updateUserRole(uid, data)    { return this._fetch('/auth/users/' + uid + '/role', { method:'PATCH', body:JSON.stringify(data) }); }
+      getUserRoles(uid)            { return this._fetch('/auth/users/roles/' + uid); }
+      getRbacConfig()              { return this._fetch('/rbac/config'); }
+      deleteUser(uid)              { return this._fetch('/auth/users/' + uid, { method:'DELETE' }); }
+
+      // Invite accept (public)
+      getInviteInfo(token)         { return this._fetch('/auth/invite/info?token=' + encodeURIComponent(token)); }
+      acceptInvite(data)           { return this._fetch('/auth/invite/accept', { method:'POST', body:JSON.stringify(data) }); }
+
+      // OAuth config (superadmin)
+      getOAuthConfigs()            { return this._fetch('/auth/oauth/configs'); }
+      saveOAuthConfig(data)        { return this._fetch('/auth/oauth/configs', { method:'POST', body:JSON.stringify(data) }); }
+
+      // SMTP config (superadmin)
+      getSmtpConfig()              { return this._fetch('/auth/smtp/config'); }
+      saveSmtpConfig(data)         { return this._fetch('/auth/smtp/config', { method:'POST', body:JSON.stringify(data) }); }
+      testSmtp()                   { return this._fetch('/auth/smtp/test', { method:'POST' }); }
+
+      // Environments
+      getEnvironments(agent)       { return this._fetch('/environments?agent=' + encodeURIComponent(agent)); }
+      createEnvironment(data)      { return this._fetch('/environments', { method:'POST', body:JSON.stringify(data) }); }
+      updateEnvironment(id, data)  { return this._fetch('/environments/' + id, { method:'PATCH', body:JSON.stringify(data) }); }
+      deleteEnvironment(id)        { return this._fetch('/environments/' + id, { method:'DELETE' }); }
+
+      // Environment Groups
+      getEnvironmentGroups(agent)  { return this._fetch('/environments/groups?agent=' + encodeURIComponent(agent)); }
+      createEnvironmentGroup(data) { return this._fetch('/environments/groups', { method:'POST', body:JSON.stringify(data) }); }
+      updateEnvironmentGroup(id, data) { return this._fetch('/environments/groups/' + id, { method:'PATCH', body:JSON.stringify(data) }); }
+      deleteEnvironmentGroup(id)   { return this._fetch('/environments/groups/' + id, { method:'DELETE' }); }
+      setGroupMembers(gid, data)   { return this._fetch('/environments/groups/' + gid + '/members', { method:'PUT', body:JSON.stringify(data) }); }
+
+      // Promotions
+      promoteAlert(alertId, data)  { return this._fetch('/alerts/' + alertId + '/promote', { method:'POST', body:JSON.stringify(data) }); }
+      getPromotions(alertId)       { return this._fetch('/alerts/' + alertId + '/promotions'); }
+    }
+
+    const api = new AgenticApi(window.location.origin + '/api');
+
+    /* ================================================================ */
+
+    const PIE_COLORS = [
+      '#00BFFF','#0099CC','#8AF0E6','#66D4C8','#33A8CC','#5CE0D6',
+      '#0AAACF','#40E0D0','#00A3E0','#7DE8DC','#1AB2D9','#A3F4EC',
+      '#0088B0','#4DD8CA','#00CED1','#B2F5EE'
+    ];
+
+    function alertTypeCounts(alerts) {
+      const m = {};
+      alerts.forEach(a => { const n = a.alertname || 'Unknown'; m[n] = (m[n]||0)+1; });
+      return Object.entries(m).sort((a,b)=>b[1]-a[1]);
+    }
+    function alertEnvCounts(alerts) {
+      const m = {};
+      alerts.forEach(a => { const n = a.namespace || 'unknown'; m[n] = (m[n]||0)+1; });
+      return Object.entries(m).sort((a,b)=>b[1]-a[1]);
+    }
+
+    function PieSlice({ cx, cy, r, startAngle, endAngle, color }) {
+      if (endAngle - startAngle >= 359.99) return <circle cx={cx} cy={cy} r={r} fill={color}/>;
+      const rad = a => (a-90)*Math.PI/180;
+      const x1=cx+r*Math.cos(rad(startAngle)), y1=cy+r*Math.sin(rad(startAngle));
+      const x2=cx+r*Math.cos(rad(endAngle)),   y2=cy+r*Math.sin(rad(endAngle));
+      const large = endAngle-startAngle > 180 ? 1 : 0;
+      return <path d={`M${cx},${cy} L${x1},${y1} A${r},${r} 0 ${large},1 ${x2},${y2} Z`} fill={color}/>;
+    }
+
+    function PieChart({ data, title, size, colors }) {
+      const palette = colors || PIE_COLORS;
+      const s = size || 100, r = s/2-4, cx = s/2, cy = s/2;
+      const total = data.reduce((s,d)=>s+d[1],0);
+      if (total === 0) return (
+        <div className="flex items-center gap-4">
+          <svg width={s} height={s}><circle cx={cx} cy={cy} r={r} fill="#f1f5f9"/><text x={cx} y={cy+4} textAnchor="middle" fill="#94a3b8" fontSize="10">0</text></svg>
+          {title && <div className="text-[10px] text-gray-400">{title}</div>}
+        </div>
+      );
+      let angle = 0;
+      const slices = data.map((d,i) => { const sweep=(d[1]/total)*360; const sl={start:angle,end:angle+sweep,color:palette[i%palette.length],name:d[0],count:d[1]}; angle+=sweep; return sl; });
+      return (
+        <div className="flex items-center gap-4">
+          <svg width={s} height={s} className="shrink-0">
+            {slices.map((sl,i)=><PieSlice key={i} cx={cx} cy={cy} r={r} startAngle={sl.start} endAngle={sl.end} color={sl.color}/>)}
+            <circle cx={cx} cy={cy} r={r*0.55} fill="white"/>
+            <text x={cx} y={cy+1} textAnchor="middle" fill="#080943" fontSize="14" fontWeight="700">{total}</text>
+          </svg>
+          <div className="space-y-0.5 min-w-0">
+            {slices.slice(0,6).map((sl,i)=>(
+              <div key={i} className="flex items-center gap-1.5 text-[10px] text-gray-600">
+                <span className="w-2 h-2 rounded-full shrink-0" style={{background:sl.color}}></span>
+                <span className="truncate">{sl.name}</span>
+                <span className="font-semibold text-gray-800 ml-auto">{sl.count}</span>
+              </div>
+            ))}
+            {slices.length > 6 && <div className="text-[9px] text-gray-400 pl-3.5">+{slices.length-6} more</div>}
+          </div>
+        </div>
+      );
+    }
+
+    const ENV_COLORS = ['#080943','#0D1266','#1A237E','#283593','#303F9F','#3949AB','#3F51B5','#5C6BC0','#7986CB','#9FA8DA','#C5CAE9','#E8EAF6','#1B1F6E','#4A5299','#6C74B0','#8E95C7'];
+
+    const SEV_COLORS = ['#ef4444','#f59e0b','#10b981','#6b7280'];
+
+    const RunCharts = React.memo(function RunCharts({ run, runMeta }) {
+      const alerts = run ? run.alerts : [];
+      const typeData = useMemo(()=>alertTypeCounts(alerts),[alerts]);
+      const envData  = useMemo(()=>alertEnvCounts(alerts),[alerts]);
+      const sevData  = useMemo(()=>{
+        const crit=runMeta?.critical||0, warn=runMeta?.warning||0, total=runMeta?.total||0;
+        const other=Math.max(0,total-crit-warn);
+        const d=[];if(crit)d.push(['Critical',crit]);if(warn)d.push(['Warning',warn]);if(other)d.push(['Other',other]);return d;
+      },[runMeta]);
+      return (
+        <div className="grid grid-cols-3 gap-3 mb-3">
+          <div className="bg-white rounded-lg border border-gray-100 p-3">
+            <div className="text-[9px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Severity</div>
+            <PieChart data={sevData} size={80} colors={SEV_COLORS}/>
+          </div>
+          <div className="bg-white rounded-lg border border-gray-100 p-3">
+            <div className="text-[9px] font-semibold text-gray-400 uppercase tracking-wider mb-2">By Type</div>
+            <PieChart data={typeData} size={80}/>
+          </div>
+          <div className="bg-white rounded-lg border border-gray-100 p-3">
+            <div className="text-[9px] font-semibold text-gray-400 uppercase tracking-wider mb-2">By Namespace</div>
+            <PieChart data={envData} size={80} colors={ENV_COLORS}/>
+          </div>
+        </div>
+      );
+    });
+
+    /* StatsStrip removed — stats now shown per-agent via severity pie */
+
+    function Filters({ filters, setFilters, alertnames, namespaces }) {
+      const sel="bg-gray-50 border-0 rounded-lg px-3 py-2 text-[11px] text-gray-600 focus:bg-white focus:ring-2 focus:ring-cyan-100 focus:outline-none transition";
+      const hasFilter = filters.search||filters.severity||filters.namespace||filters.alertname||filters.status||filters.source;
+      return (
+        <div className="bg-white rounded-lg border border-gray-100 p-2.5 mb-3 flex flex-wrap gap-2 items-center">
+          <div className="relative flex-1 min-w-[160px] max-w-[220px]">
+            <svg className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <input type="text" placeholder="Search alerts..." className={sel+" w-full !pl-8"} value={filters.search} onChange={e=>setFilters({...filters,search:e.target.value})}/>
+          </div>
+          <div className="flex gap-1 items-center bg-gray-50 rounded-lg p-0.5">
+            {[{v:'',l:'All'},{v:'critical',l:'Critical'},{v:'warning',l:'Warning'}].map(s=>(
+              <button key={s.v} onClick={()=>setFilters({...filters,severity:s.v})} className={`px-2.5 py-1 rounded-md text-[10px] font-medium transition ${filters.severity===s.v?'bg-white shadow-sm text-gray-800':'text-gray-500 hover:text-gray-700'}`}>{s.l}</button>
+            ))}
+          </div>
+          <div className="flex gap-1 items-center bg-gray-50 rounded-lg p-0.5">
+            {[{v:'',l:'All'},{v:'open',l:'Open'},{v:'resolved',l:'Resolved'}].map(s=>(
+              <button key={s.v} onClick={()=>setFilters({...filters,status:s.v})} className={`px-2.5 py-1 rounded-md text-[10px] font-medium transition ${filters.status===s.v?'bg-white shadow-sm text-gray-800':'text-gray-500 hover:text-gray-700'}`}>{s.l}</button>
+            ))}
+          </div>
+          <select className={sel} value={filters.namespace} onChange={e=>setFilters({...filters,namespace:e.target.value})}><option value="">Namespace</option>{namespaces.map(ns=><option key={ns} value={ns}>{ns}</option>)}</select>
+          <select className={sel} value={filters.alertname} onChange={e=>setFilters({...filters,alertname:e.target.value})}><option value="">Type</option>{alertnames.map(a=><option key={a} value={a}>{a}</option>)}</select>
+          <select className={sel} value={filters.source} onChange={e=>setFilters({...filters,source:e.target.value})}><option value="">Source</option><option value="llm">LLM</option><option value="from-memory">Memory</option></select>
+          {hasFilter && <button className="text-[10px] font-medium px-2 py-1.5 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 transition" onClick={()=>setFilters({search:'',severity:'',namespace:'',alertname:'',status:'',source:''})}>Clear</button>}
+        </div>
+      );
+    }
+
+    function renderMd(text) {
+      if (!text) return '';
+      let html = marked.parse(text);
+      html = html.replace(/<pre><code([^>]*)>/g, '<pre><button class="copy-btn" onclick="navigator.clipboard.writeText(this.nextElementSibling.textContent)">Copy</button><code$1>');
+      return html;
+    }
+
+    function AlertCard({ alert, onResolve, onEdit, agentCaps }) {
+      const [open,setOpen]=useState(false); const [editing,setEditing]=useState(false);
+      const [editText,setEditText]=useState(''); const [saving,setSaving]=useState(false);
+      const [detail,setDetail]=useState(null); const [loadingDetail,setLoadingDetail]=useState(false);
+      const [promotions,setPromotions]=useState([]); const [promoting,setPromoting]=useState(false);
+      const [showPromoteModal,setShowPromoteModal]=useState(false);
+      const [promoEnvs,setPromoEnvs]=useState([]); const [promoGroups,setPromoGroups]=useState([]);
+      const [selectedEnvIds,setSelectedEnvIds]=useState([]); const [selectedGroupIds,setSelectedGroupIds]=useState([]);
+      const caps = agentCaps || {};
+      const canWrite = caps.can_write_alerts || caps.can_resolve || false;
+      const canPromote = caps.can_promote || false;
+
+      const openCard = async () => {
+        setOpen(true);
+        if (!detail) {
+          setLoadingDetail(true);
+          try {
+            const d = await api.getAlert(alert.id);
+            setDetail(d); setEditText(d.resolution||'');
+            const p = await api.getPromotions(alert.id);
+            setPromotions(p);
+          } catch(e){}
+          setLoadingDetail(false);
+        }
+      };
+      const openPromoteModal = async () => {
+        try{
+          const agent = alert.agent||'';
+          const [e,g]=await Promise.all([api.getEnvironments(agent),api.getEnvironmentGroups(agent)]);
+          setPromoEnvs(e); setPromoGroups(g);
+          setSelectedEnvIds([]); setSelectedGroupIds([]);
+          setShowPromoteModal(true);
+        }catch(ex){}
+      };
+      const handlePromote = async () => {
+        setPromoting(true);
+        try{
+          await api.promoteAlert(alert.id,{environment_ids:selectedEnvIds,group_ids:selectedGroupIds,execute_immediately:true});
+          const p = await api.getPromotions(alert.id);
+          setPromotions(p); setShowPromoteModal(false);
+        }catch(e){}
+        setPromoting(false);
+      };
+      const toggleEnvId=(id)=>setSelectedEnvIds(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id]);
+      const toggleGroupId=(id)=>setSelectedGroupIds(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id]);
+      const sev = (alert.severity||'').toLowerCase();
+      const isResolved = alert.status==='resolved';
+      const isMem = alert.source==='from-memory';
+      const cfg = sev==='critical' ? {border:'#ef4444',icon:'\u{1F534}',titleColor:'#dc2626',sevLabel:'CRITICAL'}
+        : sev==='warning' ? {border:'#f59e0b',icon:'\u{1F7E1}',titleColor:'#d97706',sevLabel:'WARNING'}
+        : {border:'#10b981',icon:'\u{1F7E2}',titleColor:'#059669',sevLabel:'INFO'};
+      const res = detail ? detail.resolution : '';
+      const handleResolve = async () => { setSaving(true); await onResolve(alert.id, editing ? editText : res); setEditing(false); setSaving(false); setOpen(false); };
+      const handleSaveEdit = async () => { setSaving(true); await onEdit(alert.id, editText); setEditing(false); setSaving(false); };
+      const agentLabel = alert.agent||'-';
+      const agentColors = {sre:'#7c3aed',qa:'#059669',classify:'#d97706'};
+      const agentBg = {sre:'#f3e8ff',qa:'#ecfdf5',classify:'#fef3c7'};
+      const agentColor = agentColors[(agentLabel||'').toLowerCase()] || '#6b7280';
+      const agentBgColor = agentBg[(agentLabel||'').toLowerCase()] || '#f9fafb';
+
+      return (
+        <>
+          <div onClick={openCard} className={`bg-white rounded-lg border border-gray-100 cursor-pointer hover:border-gray-300 hover:shadow-sm transition ${isResolved?'opacity-40':''}`} style={{borderLeft:'3px solid '+cfg.border}}>
+            <div className="px-3 py-2.5">
+              <div className="flex items-center justify-between mb-1"><span className="text-[11px] font-bold truncate" style={{color:cfg.titleColor,fontFamily:'Wix Madefor Display'}}>{alert.alertname}</span>{isResolved && <span className="bg-green-50 text-green-600 text-[7px] px-1.5 py-0.5 rounded font-semibold">DONE</span>}</div>
+              <div className="flex items-center gap-1 mb-1.5 flex-wrap">
+                <span className="text-[8px] px-1.5 py-0.5 rounded font-medium bg-gray-50 text-gray-500">{alert.namespace||'-'}</span>
+                {alert.cluster && <span className="text-[8px] px-1.5 py-0.5 rounded font-medium" style={{background:'#eff6ff',color:'#2563eb'}}>{alert.cluster}</span>}
+                {isMem
+                  ? <span className="text-[7px] px-1.5 py-0.5 rounded-full font-semibold bg-gray-100 text-gray-400 border border-gray-200">CACHE</span>
+                  : <span className="text-[7px] px-1.5 py-0.5 rounded-full font-bold border" style={{color:'#00BFFF',borderColor:'#00BFFF60',background:'#e0f7ff'}}>LLM</span>}
+                {agentLabel!=='-' && <span className="text-[7px] px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wide border" style={{color:agentColor,borderColor:agentColor+'60',background:agentBgColor}}>{agentLabel}</span>}
+              </div>
+              <div className="text-[9px] text-gray-400 font-mono truncate">{alert.pod||'-'}</div>
+              <div className="text-[8px] text-gray-300 mt-1">{formatLocalTime(alert.created_at)}</div>
+            </div>
+          </div>
+          {open && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center" style={{background:'rgba(8,9,67,0.5)'}} onClick={()=>{setOpen(false);setEditing(false);}}>
+              <div className="bg-white rounded-xl shadow-xl border border-gray-200 w-full max-w-2xl mx-4 max-h-[85vh] overflow-y-auto" onClick={e=>e.stopPropagation()}>
+                <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100">
+                  <div className="flex items-center gap-2"><span>{cfg.icon}</span><span className="font-bold text-sm" style={{color:cfg.titleColor,fontFamily:'Wix Madefor Display'}}>{alert.alertname}</span>{isResolved && <span className="bg-green-100 text-green-700 border border-green-200 text-[9px] px-1.5 py-0.5 rounded-full font-medium">RESOLVED</span>}</div>
+                  <button onClick={()=>{setOpen(false);setEditing(false);}} className="text-gray-400 hover:text-gray-600 text-lg font-bold">&times;</button>
+                </div>
+                <div className="px-5 py-3">
+                  <div className="flex gap-4 flex-wrap text-[11px] text-gray-500 mb-3">
+                    <span>Namespace: <span className="text-gray-900 font-mono font-medium">{alert.namespace||'-'}</span></span>
+                    <span>Resource: <span className="text-gray-900 font-mono font-medium">{alert.pod||'-'}</span></span>
+                    <span>Cluster: <span className="text-gray-900 font-mono font-medium">{alert.cluster||'-'}</span></span>
+                    <span>Team: <span className="font-semibold" style={{color:'#6366f1'}}>{alert.team||'-'}</span></span>
+                    <span>Agent: <span className="font-bold uppercase" style={{color:agentColor}}>{agentLabel}</span></span>
+                    <span>Source: <span className="font-semibold" style={{color:isMem?'#080943':'#00BFFF'}}>{isMem?'Cache':'LLM'}</span></span>
+                    <span>Time: <span className="text-gray-900 font-medium">{formatLocalTime(alert.created_at)}</span></span>
+                  </div>
+                  {editing ? (
+                    <div>
+                      <textarea className="w-full bg-gray-50 border border-gray-200 rounded-lg p-3 text-[11px] text-gray-900 font-mono min-h-[200px] focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 scrollbar-thin" value={editText} onChange={e=>setEditText(e.target.value)}/>
+                      <div className="flex gap-2 mt-2">
+                        <button onClick={handleSaveEdit} disabled={saving} className="text-white px-3.5 py-1.5 rounded-lg text-[11px] font-medium disabled:opacity-50 shadow-sm" style={{background:'#00BFFF'}}>Save Edit</button>
+                        <button onClick={handleResolve} disabled={saving} className="text-white px-3.5 py-1.5 rounded-lg text-[11px] font-medium disabled:opacity-50 shadow-sm" style={{background:'#10b981'}}>Save & Resolve</button>
+                        <button onClick={()=>{setEditing(false);setEditText(alert.resolution||'');}} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-3.5 py-1.5 rounded-lg text-[11px]">Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="md-content bg-gray-50 rounded-lg border border-gray-200 p-3 max-h-[400px] overflow-y-auto scrollbar-thin" dangerouslySetInnerHTML={{__html:renderMd(alert.resolution)}}/>
+                      {!isResolved && canWrite && (
+                        <div className="flex gap-2 mt-3">
+                          <button onClick={handleResolve} disabled={saving} className="text-white px-4 py-1.5 rounded-lg text-[11px] font-medium transition disabled:opacity-50 shadow-sm" style={{background:'#10b981'}}>{saving?'Resolving...':'\u2705 Resolve'}</button>
+                          <button onClick={()=>setEditing(true)} className="bg-white hover:bg-gray-50 px-4 py-1.5 rounded-lg text-[11px] font-medium transition border border-gray-200 shadow-sm" style={{color:'#080943'}}>{'\u270F\uFE0F'} Edit</button>
+                          {canPromote && <button onClick={openPromoteModal} className="bg-white hover:bg-gray-50 px-4 py-1.5 rounded-lg text-[11px] font-medium transition border border-gray-200 shadow-sm" style={{color:'#7c3aed'}}>{'\u{1F680}'} Push to Env</button>}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {/* ── Promotion History ── */}
+                  {promotions.length > 0 && (
+                    <div className="mt-3 pt-3 border-t border-gray-100">
+                      <div className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Execution History</div>
+                      <div className="space-y-1.5">
+                        {promotions.map(p=>{
+                          const sc={pending:{c:'#f59e0b',bg:'#fef3c7',label:'PENDING'},running:{c:'#3b82f6',bg:'#eff6ff',label:'RUNNING'},success:{c:'#10b981',bg:'#ecfdf5',label:'SUCCESS'},failed:{c:'#ef4444',bg:'#fef2f2',label:'FAILED'},skipped:{c:'#6b7280',bg:'#f9fafb',label:'SKIPPED'}}[p.status]||{c:'#6b7280',bg:'#f9fafb',label:p.status};
+                          return (
+                            <div key={p.id} className="flex items-center justify-between bg-gray-50 rounded-lg px-3 py-2 border border-gray-100">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] font-bold" style={{color:'#080943'}}>{p.environment_display_name||p.environment_name}</span>
+                                <span className="text-[7px] px-1.5 py-0.5 rounded-full font-bold border" style={{color:sc.c,borderColor:sc.c+'40',background:sc.bg}}>{sc.label}</span>
+                              </div>
+                              <div className="flex items-center gap-2 text-[9px] text-gray-400">
+                                {p.initiated_by_email && <span>by {p.initiated_by_email}</span>}
+                                <span>{formatLocalTime(p.created_at)}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+          {/* ── Promote Modal ── */}
+          {showPromoteModal && (
+            <div className="fixed inset-0 z-[60] flex items-center justify-center" style={{background:'rgba(8,9,67,0.6)'}} onClick={()=>setShowPromoteModal(false)}>
+              <div className="bg-white rounded-xl shadow-xl border border-gray-200 w-full max-w-lg mx-4 max-h-[80vh] overflow-y-auto" onClick={e=>e.stopPropagation()}>
+                <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100">
+                  <div className="flex items-center gap-2"><span>{'\u{1F680}'}</span><span className="font-bold text-sm" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>Push to Environments</span></div>
+                  <button onClick={()=>setShowPromoteModal(false)} className="text-gray-400 hover:text-gray-600 text-lg font-bold">&times;</button>
+                </div>
+                <div className="px-5 py-4">
+                  <div className="text-[11px] text-gray-500 mb-3">Select environments or groups to execute remediation for <span className="font-bold text-gray-800">{alert.alertname}</span></div>
+                  {promoGroups.length > 0 && (
+                    <div className="mb-4">
+                      <div className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Groups</div>
+                      <div className="space-y-2">
+                        {promoGroups.map(g=>(
+                          <div key={g.id} className={`rounded-lg border p-3 transition ${selectedGroupIds.includes(g.id)?'border-purple-300 bg-purple-50':'border-gray-200'}`}>
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input type="checkbox" checked={selectedGroupIds.includes(g.id)} onChange={()=>toggleGroupId(g.id)} className="w-4 h-4 rounded accent-purple-500"/>
+                              <span className="text-[12px] font-bold" style={{color:'#080943'}}>{g.display_name}</span>
+                              <span className="text-[9px] text-gray-400">{(g.environments||[]).length} envs</span>
+                            </label>
+                            {(g.environments||[]).length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-2 ml-6">
+                                {g.environments.map(env=>{
+                                  const mc=env.approval_mode==='auto-execute'?{c:'#10b981',l:'AUTO'}:{c:'#f59e0b',l:'MANUAL'};
+                                  return <span key={env.id} className="text-[8px] px-1.5 py-0.5 rounded-full border" style={{color:mc.c,borderColor:mc.c+'40'}}>{env.display_name} ({mc.l})</span>;
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {promoEnvs.length > 0 && (
+                    <div className="mb-4">
+                      <div className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Individual Environments</div>
+                      <div className="flex flex-wrap gap-2">
+                        {promoEnvs.map(env=>{
+                          const mc=env.approval_mode==='auto-execute'?{c:'#10b981',bg:'#ecfdf5',l:'AUTO'}:{c:'#f59e0b',bg:'#fef3c7',l:'MANUAL'};
+                          const sel2=selectedEnvIds.includes(env.id);
+                          return (
+                            <label key={env.id} className={`flex items-center gap-1.5 px-3 py-2 rounded-lg border cursor-pointer text-[11px] transition ${sel2?'border-cyan-400 bg-cyan-50':'border-gray-200 bg-white'}`}>
+                              <input type="checkbox" checked={sel2} onChange={()=>toggleEnvId(env.id)} className="w-3.5 h-3.5 rounded accent-cyan-500"/>
+                              <span className="font-medium">{env.display_name}</span>
+                              <span className="text-[7px] px-1 py-0.5 rounded-full font-bold" style={{color:mc.c,background:mc.bg}}>{mc.l}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {promoEnvs.length===0 && promoGroups.length===0 && <div className="text-[11px] text-gray-400 py-4 text-center">No environments configured for agent "{alert.agent}". Add them in Settings &gt; Environments.</div>}
+                  <div className="flex gap-2 mt-2">
+                    <button onClick={handlePromote} disabled={promoting||(selectedEnvIds.length===0&&selectedGroupIds.length===0)} className="text-white px-4 py-2 rounded-lg text-[11px] font-medium disabled:opacity-50 shadow-sm" style={{background:'#7c3aed'}}>{promoting?'Pushing...':'\u{1F680} Push to Selected'}</button>
+                    <button onClick={()=>setShowPromoteModal(false)} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-4 py-2 rounded-lg text-[11px]">Cancel</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      );
+    }
+
+    function RunbookCard({ rb, onSave, agentCaps }) {
+      const [open,setOpen]=useState(false); const [editing,setEditing]=useState(false);
+      const [editText,setEditText]=useState(rb.template||''); const [saving,setSaving]=useState(false);
+      const [autoExec,setAutoExec]=useState(rb.auto_execute||0);
+      const caps = agentCaps || {};
+      const canWrite = caps.can_write_runbooks || false;
+      const srcColor = rb.source==='manual'?'#10b981':'#00BFFF';
+      const srcLabel = rb.source==='manual'?'Manual':'LLM';
+      const handleSave = async () => { setSaving(true); await api.updateRunbook(rb.alertname,{template:editText}); setSaving(false); setEditing(false); if(onSave) onSave(); };
+      const toggleAutoExec = async () => {
+        const next = autoExec ? 0 : 1;
+        try{ await api.updateRunbook(rb.alertname,{auto_execute:next}); setAutoExec(next); if(onSave) onSave(); }catch(e){}
+      };
+      return (
+        <>
+          <div onClick={()=>setOpen(true)} className="bg-white rounded-xl border border-gray-200 shadow-sm cursor-pointer hover:shadow-md transition" style={{borderLeft:'4px solid #00BFFF',minHeight:100}}>
+            <div className="p-3">
+              <div className="flex items-center gap-1.5 mb-1.5"><span style={{color:'#00BFFF'}}>{'\u{1F4D6}'}</span><span className="text-[11px] font-bold truncate" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>{rb.alertname}</span></div>
+              <div className="flex items-center gap-1.5 mb-2 flex-wrap">
+                <span className="text-[8px] px-1.5 py-0.5 rounded-full font-semibold border" style={{color:srcColor,borderColor:srcColor,background:rb.source==='manual'?'#ecfdf5':'#e0f7ff'}}>{srcLabel}</span>
+                {autoExec ? <span className="text-[7px] px-1.5 py-0.5 rounded-full font-bold border" style={{color:'#10b981',borderColor:'#10b98160',background:'#ecfdf5'}}>AUTO-EXEC</span> : null}
+              </div>
+              <div className="space-y-0.5 text-[9px] text-gray-500"><div>Resolved: <span className="text-gray-800 font-semibold">{rb.resolved_count}x</span></div><div>Updated: <span className="text-gray-800 font-medium">{formatLocalTime(rb.updated_at)}</span></div></div>
+            </div>
+          </div>
+          {open && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center" style={{background:'rgba(8,9,67,0.5)'}} onClick={()=>{setOpen(false);setEditing(false);}}>
+              <div className="bg-white rounded-xl shadow-xl border border-gray-200 w-full max-w-2xl mx-4 max-h-[85vh] overflow-y-auto" onClick={e=>e.stopPropagation()}>
+                <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100">
+                  <div className="flex items-center gap-2"><span style={{color:'#00BFFF'}}>{'\u{1F4D6}'}</span><span className="font-bold text-sm" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>{rb.alertname}</span><span className="text-[9px] px-1.5 py-0.5 rounded-full font-semibold border" style={{color:srcColor,borderColor:srcColor,background:rb.source==='manual'?'#ecfdf5':'#e0f7ff'}}>{srcLabel}</span></div>
+                  <button onClick={()=>{setOpen(false);setEditing(false);}} className="text-gray-400 hover:text-gray-600 text-lg font-bold">&times;</button>
+                </div>
+                <div className="px-5 py-3">
+                  <div className="flex gap-6 flex-wrap text-[11px] text-gray-500 mb-3">
+                    <span>Resolved: <span className="text-gray-900 font-semibold">{rb.resolved_count}x</span></span>
+                    <span>Created: <span className="text-gray-900 font-medium">{formatLocalTime(rb.created_at)}</span></span>
+                    <span>Updated: <span className="text-gray-900 font-medium">{formatLocalTime(rb.updated_at)}</span></span>
+                    {canWrite && (
+                      <label className="flex items-center gap-1.5 cursor-pointer ml-auto" onClick={e=>e.stopPropagation()}>
+                        <span className="text-[10px] font-semibold" style={{color:autoExec?'#10b981':'#9ca3af'}}>Auto-Execute</span>
+                        <button onClick={toggleAutoExec} className={`w-8 h-4 rounded-full transition-colors relative ${autoExec?'bg-green-400':'bg-gray-300'}`}>
+                          <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-transform ${autoExec?'left-4':'left-0.5'}`}/>
+                        </button>
+                      </label>
+                    )}
+                  </div>
+                  {editing ? (
+                    <div>
+                      <textarea className="w-full bg-gray-50 border border-gray-200 rounded-lg p-3 text-[11px] text-gray-900 font-mono min-h-[200px] focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 scrollbar-thin" value={editText} onChange={e=>setEditText(e.target.value)}/>
+                      <div className="flex gap-2 mt-2">
+                        <button onClick={handleSave} disabled={saving} className="text-white px-3.5 py-1.5 rounded-lg text-[11px] font-medium disabled:opacity-50 shadow-sm" style={{background:'#00BFFF'}}>{saving?'Saving...':'Save'}</button>
+                        <button onClick={()=>{setEditing(false);setEditText(rb.template||'');}} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-3.5 py-1.5 rounded-lg text-[11px]">Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="md-content bg-gray-50 rounded-lg border border-gray-200 p-3 max-h-[400px] overflow-y-auto scrollbar-thin" dangerouslySetInnerHTML={{__html:renderMd(rb.template)}}/>
+                      {canWrite && <div className="flex gap-2 mt-3"><button onClick={()=>{setEditing(true);setEditText(rb.template||'');}} className="bg-white hover:bg-gray-50 px-4 py-1.5 rounded-lg text-[11px] font-medium transition border border-gray-200 shadow-sm" style={{color:'#080943'}}>{'\u270F\uFE0F'} Edit</button></div>}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      );
+    }
+
+    function RunbooksPanel({ runbooks, stats, onRefresh, agentCaps }) {
+      const [search,setSearch]=useState(''); const [srcFilter,setSrcFilter]=useState('');
+      const rbStats = [
+        {label:'Total Runbooks',value:runbooks.length,icon:'\u{1F4D6}',accent:'#00BFFF'},
+        {label:'LLM Generated',value:stats.rb_llm||0,icon:'\u{1F916}',accent:'#080943'},
+        {label:'Manually Edited',value:stats.rb_manual||0,icon:'\u270F\uFE0F',accent:'#10b981'},
+        {label:'Total Resolutions',value:stats.rb_total_resolved||0,icon:'\u2705',accent:'#8AF0E6'},
+      ];
+      const filtered = useMemo(()=> runbooks.filter(rb => { if(search && !rb.alertname.toLowerCase().includes(search.toLowerCase())) return false; if(srcFilter && (rb.source||'llm')!==srcFilter) return false; return true; }),[runbooks,search,srcFilter]);
+      const resolveData = useMemo(()=> filtered.filter(r=>r.resolved_count>0).sort((a,b)=>b.resolved_count-a.resolved_count).slice(0,10).map(r=>[r.alertname,r.resolved_count]),[filtered]);
+      const sourceData = useMemo(()=>{ let l=0,m=0; filtered.forEach(r=>{if(r.source==='manual')m++;else l++;}); const d=[]; if(l)d.push(['LLM Generated',l]); if(m)d.push(['Manually Edited',m]); return d; },[filtered]);
+      const latestUpdate = useMemo(()=>{ if(!filtered.length)return null; return [...filtered].sort((a,b)=>(b.updated_at||'').localeCompare(a.updated_at||''))[0].updated_at; },[filtered]);
+      if (!runbooks.length) return <div className="text-center text-gray-400 py-12 bg-white rounded-xl border border-gray-200">No runbooks saved yet</div>;
+      const sel="bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs text-gray-800 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 shadow-sm";
+      return (
+        <div>
+          <div className="flex gap-2 mb-3 flex-wrap">
+            {rbStats.map(i=>(
+              <div key={i.label} className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-gray-100">
+                <span className="text-sm">{i.icon}</span>
+                <span className="text-sm font-bold" style={{color:i.accent,fontFamily:'Wix Madefor Display'}}>{i.value}</span>
+                <span className="text-[9px] text-gray-400 uppercase">{i.label}</span>
+              </div>
+            ))}
+            {latestUpdate && <div className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[10px] text-gray-400 ml-auto">Updated {formatLocalTime(latestUpdate)}</div>}
+          </div>
+          <div className="bg-white rounded-xl p-3 border border-gray-200 mb-4 flex flex-wrap gap-2 items-center shadow-sm">
+            <svg className="w-4 h-4" fill="none" stroke="#00BFFF" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <input type="text" placeholder="Search runbooks..." className={sel+' flex-1 min-w-[120px]'} value={search} onChange={e=>setSearch(e.target.value)}/>
+            <select className={sel} value={srcFilter} onChange={e=>setSrcFilter(e.target.value)}><option value="">All Sources</option><option value="llm">LLM Generated</option><option value="manual">Manually Edited</option></select>
+            {(search||srcFilter) && <button className="text-[11px] font-medium" style={{color:'#00BFFF'}} onClick={()=>{setSearch('');setSrcFilter('');}}>Clear</button>}
+          </div>
+          <div className="flex gap-3 mb-4">
+            <div className="flex-1 bg-white rounded-lg border border-gray-100 p-3"><div className="text-[9px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Most Used</div><PieChart data={resolveData} size={96}/></div>
+            <div className="flex-1 bg-white rounded-lg border border-gray-100 p-3"><div className="text-[9px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Source</div><PieChart data={sourceData} size={96} colors={ENV_COLORS}/></div>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">{filtered.map(rb=><RunbookCard key={rb.alertname} rb={rb} onSave={onRefresh} agentCaps={agentCaps}/>)}</div>
+          {filtered.length===0 && <div className="text-center text-gray-400 py-8">No runbooks match your filters</div>}
+        </div>
+      );
+    }
+
+    /* ── Admin Panel: Agents + Users + OAuth ── */
+
+    function AdminPanel({ ui }) {
+      const sys = ui?.system || {};
+      const tabs = [
+        {id:'agents',label:'Agents',show:sys.show_agents_tab},
+        {id:'env_groups',label:'Env Groups',show:sys.show_environments_tab},
+        {id:'kube_envs',label:'Kube Environments',show:sys.show_environments_tab},
+        {id:'users',label:'Users',show:sys.show_users_tab},
+        {id:'oauth',label:'OAuth',show:sys.can_configure_oauth},
+        {id:'smtp',label:'SMTP',show:sys.can_configure_smtp},
+      ];
+      const shownTabs = tabs.filter(t=>t.show);
+      const [section,setSection]=useState(shownTabs[0]?.id||'agents');
+      return (
+        <div>
+          <div className="flex gap-1.5 mb-4">{shownTabs.map(t=>(
+            <button key={t.id} onClick={()=>setSection(t.id)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition shadow-sm ${section===t.id?'text-white':'bg-white text-gray-700 hover:text-gray-900 border border-gray-200'}`} style={section===t.id?{background:'#080943',fontFamily:'Wix Madefor Display'}:{fontFamily:'Wix Madefor Display'}}>{t.label}</button>
+          ))}</div>
+          {section==='agents' && sys.show_agents_tab && <AgentsSection ui={ui}/>}
+          {section==='env_groups' && sys.show_environments_tab && <EnvGroupsSection ui={ui}/>}
+          {section==='kube_envs' && sys.show_environments_tab && <KubeEnvsSection ui={ui}/>}
+          {section==='users' && sys.show_users_tab && <UsersSection ui={ui}/>}
+          {section==='oauth' && sys.can_configure_oauth && <OAuthSection/>}
+          {section==='smtp' && sys.can_configure_smtp && <SmtpSection/>}
+        </div>
+      );
+    }
+
+    function AgentsSection({ ui }) {
+      const sys = ui?.system || {};
+      const agentPerms = ui?.agents || {};
+      const [agents,setAgents]=useState([]); const [editing,setEditing]=useState(null);
+      const [form,setForm]=useState({agent_name:'',prompt:'',provider:'azure',model:'',endpoint_url:'',api_key:'',api_version:'2025-01-01-preview',temperature:0.3,max_tokens:4000,is_classifier:0});
+      const [saving,setSaving]=useState(false); const [yamlOut,setYamlOut]=useState(''); const [msg,setMsg]=useState('');
+      const fetchAgents = async () => { try { const r = await api.getAgents(); setAgents(r.agents||[]); } catch(e){} };
+      useEffect(()=>{fetchAgents();},[]);
+      const PROVIDERS=[{value:'azure',label:'Azure OpenAI'},{value:'openai',label:'OpenAI'},{value:'ollama',label:'Ollama (Local)'}];
+      const resetForm=()=>setForm({agent_name:'',prompt:'',provider:'azure',model:'',endpoint_url:'',api_key:'',api_version:'2025-01-01-preview',temperature:0.3,max_tokens:4000,is_classifier:0});
+      const startEdit=(a)=>{setEditing(a.agent_name);setForm({...a,api_key:''});};
+      const startNew=()=>{resetForm();setEditing('__new__');};
+      const handleSave=async()=>{if(!form.agent_name.trim())return;setSaving(true);setMsg('');try{const p={...form};if(editing!=='__new__'&&!p.api_key)delete p.api_key;await api.saveAgent(p);setMsg('Saved');setEditing(null);resetForm();fetchAgents();}catch(e){setMsg('Error saving');}setSaving(false);};
+      const handleDelete=async(name)=>{if(!confirm('Delete agent '+name+'?'))return;await api.deleteAgent(name);fetchAgents();if(editing===name){setEditing(null);resetForm();}};
+      const exportValues=async()=>{try{const r=await api.exportValues();setYamlOut(r.yaml||'');}catch(e){setYamlOut('No agents configured');}};
+      const canEditAgent=(name)=>(agentPerms[name]||{}).can_configure;
+      const inp="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-800 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 shadow-sm w-full";
+      const lbl="text-[11px] font-semibold text-gray-700 mb-1 block";
+      const providerFields=(p)=>{
+        if(p==='azure')return(<><div><label className={lbl}>Azure Endpoint URL</label><input className={inp} placeholder="https://your-resource.openai.azure.com" value={form.endpoint_url} onChange={e=>setForm({...form,endpoint_url:e.target.value})}/></div><div><label className={lbl}>API Version</label><input className={inp} placeholder="2025-01-01-preview" value={form.api_version} onChange={e=>setForm({...form,api_version:e.target.value})}/></div><div><label className={lbl}>API Key</label><input className={inp} type="password" placeholder={editing!=='__new__'&&agents.find(a=>a.agent_name===editing)?.api_key_set?'Leave blank to keep current':'Azure API key'} value={form.api_key} onChange={e=>setForm({...form,api_key:e.target.value})}/></div><div><label className={lbl}>Deployment / Model Name</label><input className={inp} placeholder="gpt-4o-mini" value={form.model} onChange={e=>setForm({...form,model:e.target.value})}/></div></>);
+        if(p==='openai')return(<><div><label className={lbl}>API Key</label><input className={inp} type="password" placeholder={editing!=='__new__'&&agents.find(a=>a.agent_name===editing)?.api_key_set?'Leave blank to keep current':'sk-...'} value={form.api_key} onChange={e=>setForm({...form,api_key:e.target.value})}/></div><div><label className={lbl}>Model</label><input className={inp} placeholder="gpt-4o" value={form.model} onChange={e=>setForm({...form,model:e.target.value})}/></div><div><label className={lbl}>Base URL (optional)</label><input className={inp} placeholder="https://api.openai.com/v1" value={form.endpoint_url} onChange={e=>setForm({...form,endpoint_url:e.target.value})}/></div></>);
+        if(p==='ollama')return(<><div><label className={lbl}>Ollama Base URL</label><input className={inp} placeholder="http://ollama.default.svc.cluster.local:11434" value={form.endpoint_url} onChange={e=>setForm({...form,endpoint_url:e.target.value})}/></div><div><label className={lbl}>Model</label><input className={inp} placeholder="llama3" value={form.model} onChange={e=>setForm({...form,model:e.target.value})}/></div></>);
+        return null;
+      };
+      const providerLabel=(p)=>PROVIDERS.find(x=>x.value===p)?.label||p;
+      const providerColor=(p)=>p==='azure'?'#0078D4':p==='openai'?'#10a37f':'#888';
+
+      return (
+        <div>
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3"><span className="text-lg">&#9881;</span><span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>Agent Configuration</span><span className="text-[10px] text-gray-400">{agents.length} agents</span></div>
+            <div className="flex gap-2">
+              {sys.can_create_agents && <button onClick={startNew} className="text-white px-3.5 py-1.5 rounded-lg text-[11px] font-medium shadow-sm" style={{background:'#00BFFF'}}>+ New Agent</button>}
+              {sys.can_export_agents && <button onClick={exportValues} className="bg-white border border-gray-200 px-3.5 py-1.5 rounded-lg text-[11px] font-medium shadow-sm hover:bg-gray-50" style={{color:'#080943'}}>Export Values YAML</button>}
+            </div>
+          </div>
+          {msg && <div className="text-[11px] text-green-600 bg-green-50 border border-green-200 rounded-lg px-3 py-1.5 mb-3">{msg}</div>}
+          {editing && (
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-4 fade-in">
+              <div className="flex items-center justify-between mb-4"><span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>{editing==='__new__'?'New Agent':'Edit: '+editing}</span><button onClick={()=>{setEditing(null);resetForm();}} className="text-gray-400 hover:text-gray-600 text-lg font-bold">&times;</button></div>
+              <div className="grid grid-cols-2 gap-4 mb-4">
+                <div><label className={lbl}>Agent Name</label><input className={inp} placeholder="e.g. sre, qa, classify" value={form.agent_name} disabled={editing!=='__new__'} onChange={e=>setForm({...form,agent_name:e.target.value})} style={editing!=='__new__'?{background:'#f3f4f6',cursor:'not-allowed'}:{}}/></div>
+                <div><label className={lbl}>LLM Provider</label><select className={inp} value={form.provider} onChange={e=>setForm({...form,provider:e.target.value,endpoint_url:'',api_key:'',api_version:e.target.value==='azure'?'2025-01-01-preview':'',model:''})}>{PROVIDERS.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}</select></div>
+              </div>
+              <div className="rounded-lg border border-gray-100 bg-gray-50 p-4 mb-4"><div className="text-[10px] font-semibold uppercase tracking-wide mb-3" style={{color:providerColor(form.provider)}}>{providerLabel(form.provider)} Settings</div><div className="grid grid-cols-2 gap-3">{providerFields(form.provider)}</div></div>
+              <div className="grid grid-cols-3 gap-4 mb-4">
+                <div><label className={lbl}>Temperature</label><input className={inp} type="number" step="0.1" min="0" max="2" value={form.temperature} onChange={e=>setForm({...form,temperature:parseFloat(e.target.value)||0})}/></div>
+                <div><label className={lbl}>Max Tokens</label><input className={inp} type="number" step="100" min="1" value={form.max_tokens} onChange={e=>setForm({...form,max_tokens:parseInt(e.target.value)||100})}/></div>
+                <div className="flex items-end"><label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={!!form.is_classifier} onChange={e=>setForm({...form,is_classifier:e.target.checked?1:0})} className="w-4 h-4 rounded border-gray-300 accent-cyan-500"/><span className={lbl+" !mb-0"}>Classifier Agent</span></label></div>
+              </div>
+              <div className="mb-4"><label className={lbl}>System Prompt</label><textarea className={inp+" font-mono min-h-[200px] scrollbar-thin"} placeholder="Enter the full system prompt for this agent..." value={form.prompt} onChange={e=>setForm({...form,prompt:e.target.value})}/></div>
+              <div className="flex gap-2">
+                <button onClick={handleSave} disabled={saving||!form.agent_name.trim()} className="text-white px-4 py-2 rounded-lg text-[11px] font-medium disabled:opacity-50 shadow-sm" style={{background:'#00BFFF'}}>{saving?'Saving...':'Save Agent'}</button>
+                <button onClick={()=>{setEditing(null);resetForm();}} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-4 py-2 rounded-lg text-[11px]">Cancel</button>
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 mb-4">
+            {agents.map(a=>{
+              const editable = canEditAgent(a.agent_name);
+              return (
+              <div key={a.agent_name} className={`bg-white rounded-xl border border-gray-200 shadow-sm transition ${editable?'cursor-pointer hover:shadow-md':'opacity-75'}`} style={{borderLeft:'4px solid '+providerColor(a.provider)}} onClick={()=>{if(editable)startEdit(a);}}>
+                <div className="p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-2"><span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>{a.agent_name}</span>{a.is_classifier?<span className="text-[8px] px-1.5 py-0.5 rounded-full font-semibold border" style={{color:'#d97706',borderColor:'#fbbf24',background:'#fef3c7'}}>CLASSIFIER</span>:null}{!editable&&<span className="text-[8px] px-1.5 py-0.5 rounded-full font-medium text-gray-400 bg-gray-50 border border-gray-200">read-only</span>}</div>
+                    {sys.can_delete_agents && <button onClick={e=>{e.stopPropagation();handleDelete(a.agent_name);}} className="text-gray-300 hover:text-red-400 text-sm">&times;</button>}
+                  </div>
+                  <div className="flex items-center gap-2 mb-2 flex-wrap"><span className="text-[8px] px-1.5 py-0.5 rounded-full font-semibold border" style={{color:providerColor(a.provider),borderColor:providerColor(a.provider),background:a.provider==='azure'?'#e8f4fd':a.provider==='openai'?'#e6f7f1':'#f3f4f6'}}>{providerLabel(a.provider)}</span><span className="text-[9px] text-gray-500 font-mono">{a.model}</span></div>
+                  <div className="space-y-0.5 text-[9px] text-gray-500"><div>Temp: <span className="text-gray-800 font-medium">{a.temperature}</span> &middot; Tokens: <span className="text-gray-800 font-medium">{a.max_tokens}</span></div><div>Key: <span className="text-gray-800 font-medium">{a.api_key_set?'Set':a.provider==='ollama'?'N/A':'Not set'}</span></div>{a.prompt && <div className="text-gray-400 truncate mt-1" style={{maxWidth:280}}>{a.prompt.slice(0,80)}...</div>}</div>
+                </div>
+              </div>
+            );})}
+            {agents.length===0 && !editing && <div className="col-span-3 text-center text-gray-400 py-12 bg-white rounded-xl border border-gray-200">{sys.can_create_agents?'No agents configured. Click "+ New Agent" to add one.':'No agents configured.'}</div>}
+          </div>
+          {yamlOut && (
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 mb-4 fade-in">
+              <div className="flex items-center justify-between mb-2"><span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>Generated Poller Values</span><div className="flex gap-2"><button onClick={()=>navigator.clipboard.writeText(yamlOut)} className="text-[11px] font-medium px-3 py-1 rounded-lg border border-gray-200 bg-white hover:bg-gray-50" style={{color:'#00BFFF'}}>Copy</button><button onClick={()=>setYamlOut('')} className="text-gray-400 hover:text-gray-600 text-lg font-bold">&times;</button></div></div>
+              <pre className="bg-gray-900 text-green-300 rounded-lg p-4 text-[11px] font-mono overflow-x-auto max-h-[400px] overflow-y-auto scrollbar-thin whitespace-pre">{yamlOut}</pre>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    /* ── Env Groups Section ── */
+
+    function EnvGroupsSection({ ui }) {
+      const agentPerms = ui?.agents || {};
+      const [agentKeys,setAgentKeys]=useState([]);
+      const [selectedAgent,setSelectedAgent]=useState('');
+      const [envs,setEnvs]=useState([]); const [groups,setGroups]=useState([]);
+      const [openGroup,setOpenGroup]=useState(null);
+      const [editingGroup,setEditingGroup]=useState(null);
+      const [msg,setMsg]=useState(''); const [saving,setSaving]=useState(false);
+      const [search,setSearch]=useState('');
+
+      const defaultGroup={name:'',display_name:'',agent_name:'',display_order:0};
+      const [groupForm,setGroupForm]=useState({...defaultGroup});
+      const [memberEditing,setMemberEditing]=useState(null);
+      const [memberIds,setMemberIds]=useState([]);
+
+      useEffect(()=>{
+        api.getConfiguredAgentTabs().then(r=>{
+          const keys=(r.agents||[]).map(a=>a.key);
+          setAgentKeys(keys);
+          if(keys.length>0 && !selectedAgent) setSelectedAgent(keys[0]);
+        }).catch(()=>{});
+      },[]);
+
+      const fetchData=useCallback(async()=>{
+        if(!selectedAgent) return;
+        try{
+          const [e,g]=await Promise.all([api.getEnvironments(selectedAgent),api.getEnvironmentGroups(selectedAgent)]);
+          setEnvs(e); setGroups(g);
+        }catch(ex){}
+      },[selectedAgent]);
+      useEffect(()=>{fetchData();},[fetchData]);
+
+      const showMsg=(t)=>{setMsg(t);setTimeout(()=>setMsg(''),5000);};
+      const canManage=(agentPerms[selectedAgent]||{}).can_manage_environments;
+
+      const handleSaveGroup=async()=>{
+        if(!groupForm.name.trim()||!groupForm.display_name.trim())return;
+        setSaving(true);
+        try{
+          if(editingGroup==='__new__'){
+            await api.createEnvironmentGroup({...groupForm,agent_name:selectedAgent});
+            showMsg('Group created');
+          }else{
+            await api.updateEnvironmentGroup(editingGroup,{display_name:groupForm.display_name,display_order:groupForm.display_order});
+            showMsg('Group updated');
+          }
+          setEditingGroup(null);setGroupForm({...defaultGroup});fetchData();
+        }catch(e){showMsg(e?.detail||'Error saving group');}
+        setSaving(false);
+      };
+
+      const handleDeleteGroup=async(id,name)=>{
+        if(!confirm('Delete group "'+name+'"?'))return;
+        try{await api.deleteEnvironmentGroup(id);fetchData();showMsg('Deleted');setOpenGroup(null);}catch(e){showMsg('Error');}
+      };
+
+      const handleSaveMembers=async(gid)=>{
+        try{await api.setGroupMembers(gid,{environment_ids:memberIds});fetchData();setMemberEditing(null);showMsg('Members updated');}catch(e){showMsg('Error');}
+      };
+
+      const startEditGroup=(g)=>{setEditingGroup(g.id);setGroupForm({name:g.name,display_name:g.display_name,display_order:g.display_order||0});};
+      const startNewGroup=()=>{setEditingGroup('__new__');setGroupForm({...defaultGroup,agent_name:selectedAgent});};
+      const startEditMembers=(g)=>{setMemberEditing(g.id);setMemberIds((g.environments||[]).map(e=>e.id));};
+      const toggleMember=(envId)=>{setMemberIds(prev=>prev.includes(envId)?prev.filter(x=>x!==envId):[...prev,envId]);};
+
+      const inp="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-800 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 shadow-sm w-full";
+      const lbl="text-[11px] font-semibold text-gray-700 mb-1 block";
+      const modeColor=(m)=>m==='auto-execute'?{color:'#10b981',bg:'#ecfdf5',border:'#10b981'}:{color:'#f59e0b',bg:'#fef3c7',border:'#f59e0b'};
+
+      const q=search.toLowerCase();
+      const filtered=groups.filter(g=>!q || g.name.toLowerCase().includes(q) || g.display_name.toLowerCase().includes(q) || (g.environments||[]).some(e=>e.name.toLowerCase().includes(q)||e.display_name.toLowerCase().includes(q)));
+      const og = openGroup ? groups.find(g=>g.id===openGroup) : null;
+
+      return (
+        <div>
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <span className="text-lg">{'\u{1F4E6}'}</span>
+              <span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>Env Groups</span>
+              <select className="bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs text-gray-800 shadow-sm" value={selectedAgent} onChange={e=>setSelectedAgent(e.target.value)}>
+                {agentKeys.map(a=><option key={a} value={a}>{a}</option>)}
+              </select>
+            </div>
+            {canManage && (
+              <button onClick={startNewGroup} className="text-white px-3.5 py-1.5 rounded-lg text-[11px] font-medium shadow-sm" style={{background:'#00BFFF'}}>+ Group</button>
+            )}
+          </div>
+
+          {/* Search */}
+          <div className="mb-3">
+            <input className="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-800 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 shadow-sm w-full" placeholder="Search groups..." value={search} onChange={e=>setSearch(e.target.value)}/>
+          </div>
+
+          {msg && <div className="text-[11px] text-green-600 bg-green-50 border border-green-200 rounded-lg px-3 py-1.5 mb-3">{msg}</div>}
+
+          {/* ── Create Group Form ── */}
+          {editingGroup==='__new__' && (
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-4 fade-in">
+              <div className="flex items-center justify-between mb-4">
+                <span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>New Group</span>
+                <button onClick={()=>{setEditingGroup(null);setGroupForm({...defaultGroup});}} className="text-gray-400 hover:text-gray-600 text-lg font-bold">&times;</button>
+              </div>
+              <div className="grid grid-cols-3 gap-4 mb-4">
+                <div><label className={lbl}>Name</label><input className={inp} placeholder="e.g. production" value={groupForm.name} onChange={e=>setGroupForm({...groupForm,name:e.target.value})}/></div>
+                <div><label className={lbl}>Display Name</label><input className={inp} placeholder="Production" value={groupForm.display_name} onChange={e=>setGroupForm({...groupForm,display_name:e.target.value})}/></div>
+                <div><label className={lbl}>Order</label><input className={inp} type="number" value={groupForm.display_order} onChange={e=>setGroupForm({...groupForm,display_order:parseInt(e.target.value)||0})}/></div>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={handleSaveGroup} disabled={saving||!groupForm.name.trim()} className="text-white px-4 py-2 rounded-lg text-[11px] font-medium disabled:opacity-50 shadow-sm" style={{background:'#00BFFF'}}>{saving?'Saving...':'Save'}</button>
+                <button onClick={()=>{setEditingGroup(null);setGroupForm({...defaultGroup});}} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-4 py-2 rounded-lg text-[11px]">Cancel</button>
+              </div>
+            </div>
+          )}
+
+          {/* ── Card Grid ── */}
+          {filtered.length === 0 && editingGroup!=='__new__' && <div className="text-center text-gray-400 py-8 bg-white rounded-xl border border-gray-200">{groups.length===0?(canManage?'No groups yet. Click "+ Group" to create one.':'No environment groups configured.'):'No groups match your search.'}</div>}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {filtered.map(g=>{
+              const envCount=(g.environments||[]).length;
+              const autoCount=(g.environments||[]).filter(e=>e.approval_mode==='auto-execute').length;
+              return (
+                <div key={g.id} onClick={()=>setOpenGroup(g.id)} className="bg-white rounded-lg border border-gray-100 cursor-pointer hover:border-gray-300 hover:shadow-sm transition" style={{borderLeft:'3px solid #7c3aed'}}>
+                  <div className="px-3 py-2.5">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] font-bold truncate" style={{color:'#7c3aed',fontFamily:'Wix Madefor Display'}}>{g.display_name}</span>
+                    </div>
+                    <div className="flex items-center gap-1 mb-1.5 flex-wrap">
+                      <span className="text-[8px] px-1.5 py-0.5 rounded font-medium bg-gray-50 text-gray-500">{g.name}</span>
+                      <span className="text-[7px] px-1.5 py-0.5 rounded-full font-bold border" style={{color:'#00BFFF',borderColor:'#00BFFF60',background:'#e0f7ff'}}>{envCount} env{envCount!==1?'s':''}</span>
+                      {autoCount>0 && <span className="text-[7px] px-1.5 py-0.5 rounded-full font-bold border" style={{color:'#10b981',borderColor:'#10b98160',background:'#ecfdf5'}}>{autoCount} auto</span>}
+                    </div>
+                    <div className="text-[9px] text-gray-400 font-mono truncate">{envCount>0?(g.environments||[]).map(e=>e.display_name).join(', '):'No environments'}</div>
+                    <div className="text-[8px] text-gray-300 mt-1">Order: {g.display_order||0}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* ── Group Detail Modal ── */}
+          {og && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center" style={{background:'rgba(8,9,67,0.5)'}} onClick={()=>{setOpenGroup(null);setEditingGroup(null);setMemberEditing(null);}}>
+              <div className="bg-white rounded-xl shadow-xl border border-gray-200 w-full max-w-2xl mx-4 max-h-[85vh] overflow-y-auto" onClick={e=>e.stopPropagation()}>
+                <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100">
+                  <div className="flex items-center gap-2">
+                    <span>{'\u{1F4E6}'}</span>
+                    <span className="font-bold text-sm" style={{color:'#7c3aed',fontFamily:'Wix Madefor Display'}}>{og.display_name}</span>
+                    <span className="text-[8px] px-1.5 py-0.5 rounded-full font-medium bg-gray-50 text-gray-500 border border-gray-200">{og.name}</span>
+                  </div>
+                  <button onClick={()=>{setOpenGroup(null);setEditingGroup(null);setMemberEditing(null);}} className="text-gray-400 hover:text-gray-600 text-lg font-bold">&times;</button>
+                </div>
+                <div className="px-5 py-3">
+                  {/* Details */}
+                  <div className="flex gap-4 flex-wrap text-[11px] text-gray-500 mb-3">
+                    <span>Name: <span className="text-gray-900 font-mono font-medium">{og.name}</span></span>
+                    <span>Agent: <span className="font-semibold" style={{color:'#7c3aed'}}>{og.agent_name}</span></span>
+                    <span>Order: <span className="text-gray-900 font-medium">{og.display_order||0}</span></span>
+                    <span>Environments: <span className="text-gray-900 font-semibold">{(og.environments||[]).length}</span></span>
+                    <span>Created: <span className="text-gray-900 font-medium">{formatLocalTime(og.created_at)}</span></span>
+                  </div>
+
+                  {/* Edit form (inline in modal) */}
+                  {editingGroup===og.id && (
+                    <div className="bg-gray-50 rounded-lg border border-gray-200 p-4 mb-3 fade-in">
+                      <div className="grid grid-cols-2 gap-4 mb-3">
+                        <div><label className={lbl}>Display Name</label><input className={inp} value={groupForm.display_name} onChange={e=>setGroupForm({...groupForm,display_name:e.target.value})}/></div>
+                        <div><label className={lbl}>Order</label><input className={inp} type="number" value={groupForm.display_order} onChange={e=>setGroupForm({...groupForm,display_order:parseInt(e.target.value)||0})}/></div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={handleSaveGroup} disabled={saving} className="text-white px-3.5 py-1.5 rounded-lg text-[11px] font-medium disabled:opacity-50 shadow-sm" style={{background:'#00BFFF'}}>{saving?'Saving...':'Save'}</button>
+                        <button onClick={()=>setEditingGroup(null)} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-3.5 py-1.5 rounded-lg text-[11px]">Cancel</button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Member editing */}
+                  {memberEditing===og.id && (
+                    <div className="bg-blue-50 rounded-lg border border-blue-200 p-4 mb-3 fade-in">
+                      <div className="text-[10px] font-semibold text-blue-800 mb-2">Select environments for this group:</div>
+                      <div className="flex flex-wrap gap-2 mb-3">
+                        {envs.map(env=>(
+                          <label key={env.id} className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border cursor-pointer text-[11px] ${memberIds.includes(env.id)?'border-cyan-400 bg-cyan-50 text-cyan-800':'border-gray-200 bg-white text-gray-600'}`}>
+                            <input type="checkbox" checked={memberIds.includes(env.id)} onChange={()=>toggleMember(env.id)} className="w-3.5 h-3.5 rounded accent-cyan-500"/>
+                            {env.display_name}
+                          </label>
+                        ))}
+                        {envs.length===0 && <span className="text-[10px] text-gray-400">No environments created yet — add them in the Kube Environments tab</span>}
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={()=>handleSaveMembers(og.id)} className="text-white px-3 py-1.5 rounded-lg text-[10px] font-medium shadow-sm" style={{background:'#00BFFF'}}>Save Members</button>
+                        <button onClick={()=>setMemberEditing(null)} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-3 py-1.5 rounded-lg text-[10px]">Cancel</button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Environments in group */}
+                  <div className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Member Environments</div>
+                  {(og.environments||[]).length === 0 && <div className="text-[11px] text-gray-400 bg-gray-50 rounded-lg border border-gray-100 p-3 mb-3">No environments assigned to this group</div>}
+                  {(og.environments||[]).length > 0 && (
+                    <div className="space-y-2 mb-3">
+                      {(og.environments||[]).map(env=>{
+                        const mc2=modeColor(env.approval_mode);
+                        return (
+                          <div key={env.id} className="bg-gray-50 rounded-lg border border-gray-100 p-3" style={{borderLeft:'3px solid '+mc2.color}}>
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-[11px] font-bold" style={{color:'#080943'}}>{env.display_name}</span>
+                              <span className="text-[7px] px-1.5 py-0.5 rounded-full font-bold border" style={{color:mc2.color,borderColor:mc2.border,background:mc2.bg}}>{env.approval_mode==='auto-execute'?'AUTO-EXECUTE':'MANUAL'}</span>
+                            </div>
+                            <div className="flex gap-4 flex-wrap text-[9px] text-gray-500">
+                              <span>Cluster: <span className="text-gray-800 font-mono font-medium">{env.name}</span></span>
+                              <span>Namespace: <span className="text-gray-800 font-medium">{env.namespace||'default'}</span></span>
+                              {env.mcp_server_url && <span className="truncate">MCP: <span className="text-gray-800 font-mono">{env.mcp_server_url}</span></span>}
+                              {env.kube_context && <span>Context: <span className="text-gray-800 font-mono">{env.kube_context}</span></span>}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Actions */}
+                  {canManage && editingGroup!==og.id && memberEditing!==og.id && (
+                    <div className="flex gap-2 mt-3 pt-3 border-t border-gray-100">
+                      <button onClick={()=>startEditMembers(og)} className="bg-white hover:bg-gray-50 px-4 py-1.5 rounded-lg text-[11px] font-medium transition border border-gray-200 shadow-sm" style={{color:'#00BFFF'}}>Manage Members</button>
+                      <button onClick={()=>startEditGroup(og)} className="bg-white hover:bg-gray-50 px-4 py-1.5 rounded-lg text-[11px] font-medium transition border border-gray-200 shadow-sm" style={{color:'#080943'}}>Edit Group</button>
+                      <button onClick={()=>handleDeleteGroup(og.id,og.name)} className="bg-white hover:bg-red-50 px-4 py-1.5 rounded-lg text-[11px] font-medium transition border border-gray-200 shadow-sm text-red-500">Delete</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    /* ── Kube Environments Section ── */
+
+    function KubeEnvsSection({ ui }) {
+      const agentPerms = ui?.agents || {};
+      const [agentKeys,setAgentKeys]=useState([]);
+      const [selectedAgent,setSelectedAgent]=useState('');
+      const [envs,setEnvs]=useState([]);
+      const [openEnv,setOpenEnv]=useState(null);
+      const [editingEnv,setEditingEnv]=useState(null);
+      const [msg,setMsg]=useState(''); const [saving,setSaving]=useState(false);
+      const [search,setSearch]=useState('');
+
+      const defaultEnv={name:'',display_name:'',agent_name:'',mcp_server_url:'',namespace:'default',kube_context:'',approval_mode:'manual-approve'};
+      const [envForm,setEnvForm]=useState({...defaultEnv});
+
+      useEffect(()=>{
+        api.getConfiguredAgentTabs().then(r=>{
+          const keys=(r.agents||[]).map(a=>a.key);
+          setAgentKeys(keys);
+          if(keys.length>0 && !selectedAgent) setSelectedAgent(keys[0]);
+        }).catch(()=>{});
+      },[]);
+
+      const fetchData=useCallback(async()=>{
+        if(!selectedAgent) return;
+        try{ const e=await api.getEnvironments(selectedAgent); setEnvs(e); }catch(ex){}
+      },[selectedAgent]);
+      useEffect(()=>{fetchData();},[fetchData]);
+
+      const showMsg=(t)=>{setMsg(t);setTimeout(()=>setMsg(''),5000);};
+      const canManage=(agentPerms[selectedAgent]||{}).can_manage_environments;
+
+      const handleSaveEnv=async()=>{
+        if(!envForm.name.trim()||!envForm.display_name.trim())return;
+        setSaving(true);
+        try{
+          if(editingEnv==='__new__'){
+            await api.createEnvironment({...envForm,agent_name:selectedAgent});
+            showMsg('Environment created');
+          }else{
+            const {name,agent_name,...upd}=envForm;
+            await api.updateEnvironment(editingEnv,upd);
+            showMsg('Environment updated');
+          }
+          setEditingEnv(null);setEnvForm({...defaultEnv});setOpenEnv(null);fetchData();
+        }catch(e){showMsg(e?.detail||'Error saving environment');}
+        setSaving(false);
+      };
+
+      const handleDeleteEnv=async(id,name)=>{
+        if(!confirm('Delete environment "'+name+'"?'))return;
+        try{await api.deleteEnvironment(id);fetchData();showMsg('Deleted');setOpenEnv(null);}catch(e){showMsg('Error');}
+      };
+
+      const startEditEnv=(env)=>{setEditingEnv(env.id);setEnvForm({...env});};
+
+      const inp="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-800 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 shadow-sm w-full";
+      const lbl="text-[11px] font-semibold text-gray-700 mb-1 block";
+      const modeColor=(m)=>m==='auto-execute'?{color:'#10b981',bg:'#ecfdf5',border:'#10b981'}:{color:'#f59e0b',bg:'#fef3c7',border:'#f59e0b'};
+
+      const q=search.toLowerCase();
+      const filtered=envs.filter(e=>!q || e.name.toLowerCase().includes(q) || e.display_name.toLowerCase().includes(q) || (e.namespace||'').toLowerCase().includes(q) || (e.kube_context||'').toLowerCase().includes(q));
+      const oe = openEnv ? envs.find(e=>e.id===openEnv) : null;
+
+      return (
+        <div>
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <span className="text-lg">{'\u2638\uFE0F'}</span>
+              <span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>Kube Environments</span>
+              <select className="bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs text-gray-800 shadow-sm" value={selectedAgent} onChange={e=>setSelectedAgent(e.target.value)}>
+                {agentKeys.map(a=><option key={a} value={a}>{a}</option>)}
+              </select>
+            </div>
+            {canManage && (
+              <button onClick={()=>{setEditingEnv('__new__');setEnvForm({...defaultEnv,agent_name:selectedAgent});}} className="text-white px-3.5 py-1.5 rounded-lg text-[11px] font-medium shadow-sm" style={{background:'#00BFFF'}}>+ Environment</button>
+            )}
+          </div>
+
+          {/* Search */}
+          <div className="mb-3">
+            <input className="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-800 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 shadow-sm w-full" placeholder="Search environments..." value={search} onChange={e=>setSearch(e.target.value)}/>
+          </div>
+
+          {msg && <div className="text-[11px] text-green-600 bg-green-50 border border-green-200 rounded-lg px-3 py-1.5 mb-3">{msg}</div>}
+
+          {/* ── Create Form (inline) ── */}
+          {editingEnv==='__new__' && (
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-4 fade-in">
+              <div className="flex items-center justify-between mb-4">
+                <span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>New Kube Environment</span>
+                <button onClick={()=>{setEditingEnv(null);setEnvForm({...defaultEnv});}} className="text-gray-400 hover:text-gray-600 text-lg font-bold">&times;</button>
+              </div>
+              <div className="grid grid-cols-2 gap-4 mb-4">
+                <div><label className={lbl}>Cluster Name</label><input className={inp} placeholder="e.g. aks-prod" value={envForm.name} onChange={e=>setEnvForm({...envForm,name:e.target.value})}/></div>
+                <div><label className={lbl}>Display Name</label><input className={inp} placeholder="AKS Production" value={envForm.display_name} onChange={e=>setEnvForm({...envForm,display_name:e.target.value})}/></div>
+                <div><label className={lbl}>MCP Server URL</label><input className={inp} placeholder="http://mcp-executor.ns.svc:8080" value={envForm.mcp_server_url} onChange={e=>setEnvForm({...envForm,mcp_server_url:e.target.value})}/></div>
+                <div><label className={lbl}>Namespace</label><input className={inp} placeholder="default" value={envForm.namespace} onChange={e=>setEnvForm({...envForm,namespace:e.target.value})}/></div>
+                <div><label className={lbl}>Kube Context</label><input className={inp} placeholder="(optional)" value={envForm.kube_context} onChange={e=>setEnvForm({...envForm,kube_context:e.target.value})}/></div>
+                <div><label className={lbl}>Approval Mode</label>
+                  <select className={inp} value={envForm.approval_mode} onChange={e=>setEnvForm({...envForm,approval_mode:e.target.value})}>
+                    <option value="manual-approve">Manual Approve</option>
+                    <option value="auto-execute">Auto Execute</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={handleSaveEnv} disabled={saving||!envForm.name.trim()} className="text-white px-4 py-2 rounded-lg text-[11px] font-medium disabled:opacity-50 shadow-sm" style={{background:'#00BFFF'}}>{saving?'Saving...':'Save'}</button>
+                <button onClick={()=>{setEditingEnv(null);setEnvForm({...defaultEnv});}} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-4 py-2 rounded-lg text-[11px]">Cancel</button>
+              </div>
+            </div>
+          )}
+
+          {/* ── Card Grid ── */}
+          {filtered.length === 0 && editingEnv!=='__new__' && <div className="text-center text-gray-400 py-8 bg-white rounded-xl border border-gray-200">{envs.length===0?(canManage?'No environments yet. Click "+ Environment" to add a Kubernetes cluster.':'No Kubernetes environments configured.'):'No environments match your search.'}</div>}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {filtered.map(env=>{
+              const mc2=modeColor(env.approval_mode);
+              return (
+                <div key={env.id} onClick={()=>setOpenEnv(env.id)} className="bg-white rounded-lg border border-gray-100 cursor-pointer hover:border-gray-300 hover:shadow-sm transition" style={{borderLeft:'3px solid '+mc2.color}}>
+                  <div className="px-3 py-2.5">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] font-bold truncate" style={{color:mc2.color==='#10b981'?'#059669':'#d97706',fontFamily:'Wix Madefor Display'}}>{env.display_name}</span>
+                      <span className="text-[7px] px-1.5 py-0.5 rounded-full font-bold border" style={{color:mc2.color,borderColor:mc2.border,background:mc2.bg}}>{env.approval_mode==='auto-execute'?'AUTO':'MANUAL'}</span>
+                    </div>
+                    <div className="flex items-center gap-1 mb-1.5 flex-wrap">
+                      <span className="text-[8px] px-1.5 py-0.5 rounded font-medium bg-gray-50 text-gray-500">{env.namespace||'default'}</span>
+                      <span className="text-[8px] px-1.5 py-0.5 rounded font-medium" style={{background:'#eff6ff',color:'#2563eb'}}>{env.name}</span>
+                    </div>
+                    <div className="text-[9px] text-gray-400 font-mono truncate">{env.mcp_server_url||'No MCP configured'}</div>
+                    <div className="text-[8px] text-gray-300 mt-1">{formatLocalTime(env.created_at)}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* ── Environment Detail Modal ── */}
+          {oe && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center" style={{background:'rgba(8,9,67,0.5)'}} onClick={()=>{setOpenEnv(null);setEditingEnv(null);}}>
+              <div className="bg-white rounded-xl shadow-xl border border-gray-200 w-full max-w-2xl mx-4 max-h-[85vh] overflow-y-auto" onClick={e=>e.stopPropagation()}>
+                <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100">
+                  <div className="flex items-center gap-2">
+                    <span>{'\u2638\uFE0F'}</span>
+                    <span className="font-bold text-sm" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>{oe.display_name}</span>
+                    {(()=>{const mc2=modeColor(oe.approval_mode);return <span className="text-[8px] px-1.5 py-0.5 rounded-full font-bold border" style={{color:mc2.color,borderColor:mc2.border,background:mc2.bg}}>{oe.approval_mode==='auto-execute'?'AUTO-EXECUTE':'MANUAL'}</span>;})()}
+                  </div>
+                  <button onClick={()=>{setOpenEnv(null);setEditingEnv(null);}} className="text-gray-400 hover:text-gray-600 text-lg font-bold">&times;</button>
+                </div>
+                <div className="px-5 py-3">
+                  {/* Edit form */}
+                  {editingEnv===oe.id ? (
+                    <div>
+                      <div className="grid grid-cols-2 gap-4 mb-4">
+                        <div><label className={lbl}>Cluster Name</label><input className={inp} value={envForm.name} disabled style={{background:'#f3f4f6',cursor:'not-allowed'}}/></div>
+                        <div><label className={lbl}>Display Name</label><input className={inp} value={envForm.display_name} onChange={e=>setEnvForm({...envForm,display_name:e.target.value})}/></div>
+                        <div><label className={lbl}>MCP Server URL</label><input className={inp} value={envForm.mcp_server_url} onChange={e=>setEnvForm({...envForm,mcp_server_url:e.target.value})}/></div>
+                        <div><label className={lbl}>Namespace</label><input className={inp} value={envForm.namespace} onChange={e=>setEnvForm({...envForm,namespace:e.target.value})}/></div>
+                        <div><label className={lbl}>Kube Context</label><input className={inp} value={envForm.kube_context} onChange={e=>setEnvForm({...envForm,kube_context:e.target.value})}/></div>
+                        <div><label className={lbl}>Approval Mode</label>
+                          <select className={inp} value={envForm.approval_mode} onChange={e=>setEnvForm({...envForm,approval_mode:e.target.value})}>
+                            <option value="manual-approve">Manual Approve</option>
+                            <option value="auto-execute">Auto Execute</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={handleSaveEnv} disabled={saving} className="text-white px-3.5 py-1.5 rounded-lg text-[11px] font-medium disabled:opacity-50 shadow-sm" style={{background:'#00BFFF'}}>{saving?'Saving...':'Save'}</button>
+                        <button onClick={()=>setEditingEnv(null)} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-3.5 py-1.5 rounded-lg text-[11px]">Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      {/* Read-only details */}
+                      <div className="flex gap-4 flex-wrap text-[11px] text-gray-500 mb-3">
+                        <span>Cluster: <span className="text-gray-900 font-mono font-medium">{oe.name}</span></span>
+                        <span>Agent: <span className="font-semibold" style={{color:'#7c3aed'}}>{oe.agent_name}</span></span>
+                        <span>Namespace: <span className="text-gray-900 font-medium">{oe.namespace||'default'}</span></span>
+                        {oe.kube_context && <span>Context: <span className="text-gray-900 font-mono font-medium">{oe.kube_context}</span></span>}
+                      </div>
+                      <div className="flex gap-4 flex-wrap text-[11px] text-gray-500 mb-3">
+                        <span>MCP Server: <span className="text-gray-900 font-mono font-medium">{oe.mcp_server_url||'Not configured'}</span></span>
+                      </div>
+                      <div className="flex gap-4 flex-wrap text-[11px] text-gray-500 mb-3">
+                        <span>Created: <span className="text-gray-900 font-medium">{formatLocalTime(oe.created_at)}</span></span>
+                        <span>Updated: <span className="text-gray-900 font-medium">{formatLocalTime(oe.updated_at)}</span></span>
+                      </div>
+                      {canManage && (
+                        <div className="flex gap-2 mt-3 pt-3 border-t border-gray-100">
+                          <button onClick={()=>startEditEnv(oe)} className="bg-white hover:bg-gray-50 px-4 py-1.5 rounded-lg text-[11px] font-medium transition border border-gray-200 shadow-sm" style={{color:'#080943'}}>Edit</button>
+                          <button onClick={()=>handleDeleteEnv(oe.id,oe.name)} className="bg-white hover:bg-red-50 px-4 py-1.5 rounded-lg text-[11px] font-medium transition border border-gray-200 shadow-sm text-red-500">Delete</button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function UsersSection({ ui }) {
+      const sys = ui?.system || {};
+      const [users,setUsers]=useState([]); const [invites,setInvites]=useState([]); const [inviting,setInviting]=useState(false);
+      const [msg,setMsg]=useState(''); const [msgType,setMsgType]=useState('info'); const [sending,setSending]=useState(false);
+      const [inviteResult,setInviteResult]=useState(null); const [copied,setCopied]=useState(false);
+      const [expandedUser,setExpandedUser]=useState(null);
+      const [addRole,setAddRole]=useState({role:'reader',agent:''});
+      const [form,setForm]=useState({email:'',name:'',role:'reader',agent_name:''});
+      const [agentKeys,setAgentKeys]=useState([]);
+      const agentPerms = ui?.agents || {};
+      const manageableAgents = agentKeys.filter(a=>(agentPerms[a]||{}).can_manage_users);
+      const inviteAgents = sys.can_invite_system_roles ? agentKeys : manageableAgents;
+      const fetchUsers=async()=>{if(!sys.can_manage_users)return;try{const r=await api.getUsers();setUsers(r);}catch(e){}};
+      const fetchInvites=async()=>{try{const r=await api.getInvitations();setInvites(r);}catch(e){}};
+      useEffect(()=>{fetchUsers();fetchInvites();api.getConfiguredAgentTabs().then(r=>{setAgentKeys((r.agents||[]).map(a=>a.key));}).catch(()=>{});},[]);
+      const inp="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-800 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 shadow-sm w-full";
+      const lbl="text-[11px] font-semibold text-gray-700 mb-1 block";
+      const showMsg=(text,type='info')=>{setMsg(text);setMsgType(type);setTimeout(()=>setMsg(''),8000);};
+
+      const SYSTEM_ROLES=['super_admin','system_reader'];
+      const AGENT_ROLES=['admin','writer','reader'];
+
+      const roleColor=(r)=>{
+        const m={super_admin:'#ef4444',superadmin:'#ef4444',admin:'#8b5cf6',writer:'#10b981',system_reader:'#6b7280',reader:'#3b82f6'};
+        return m[r]||'#6b7280';
+      };
+      const roleBg=(r)=>{
+        const m={super_admin:'#fef2f2',superadmin:'#fef2f2',admin:'#f3e8ff',writer:'#ecfdf5',system_reader:'#f9fafb',reader:'#eff6ff'};
+        return m[r]||'#f9fafb';
+      };
+      const roleLabel=(r)=>{
+        const m={super_admin:'Super Admin',system_reader:'System Reader',admin:'Admin',writer:'Writer',reader:'Reader',superadmin:'Super Admin'};
+        return m[r]||r;
+      };
+      const isSystemRole=(r)=>SYSTEM_ROLES.includes(r);
+
+      const handleInvite=async()=>{
+        if(!form.email)return;setSending(true);setInviteResult(null);
+        try{
+          const body={email:form.email,name:form.name,role:form.role};
+          if(form.agent_name && !isSystemRole(form.role)) body.agent_name=form.agent_name;
+          const r=await api.inviteUser(body);setInviteResult(r);
+          showMsg('Invite created — copy the link below','info');
+          setInviting(false);setForm({email:'',name:'',role:'reader',agent_name:''});fetchInvites();
+        }catch(e){showMsg(e?.rbac?.message||e.detail||'Failed to create invite','error');}
+        setSending(false);
+      };
+      const handleCopyLink=(link)=>{navigator.clipboard.writeText(link);setCopied(true);setTimeout(()=>setCopied(false),2000);};
+      const handleRevoke=async(id)=>{try{await api.revokeInvitation(id);fetchInvites();showMsg('Invitation revoked','info');}catch(e){showMsg(e?.rbac?.message||e.detail||'Error','error');}};
+
+      const handleAddRoleToUser=async(uid)=>{
+        const agent = isSystemRole(addRole.role) ? null : (addRole.agent||null);
+        if(!isSystemRole(addRole.role) && !agent){showMsg('Select an agent for agent-scoped roles','error');return;}
+        try{
+          await api.updateUserRole(uid,{role:addRole.role,agent_name:agent,action:'add'});
+          fetchUsers();showMsg('Role added','success');setAddRole({role:'reader',agent:''});
+        }catch(e){showMsg(e?.rbac?.message||e.detail||'Error adding role','error');}
+      };
+      const handleRemoveRole=async(uid,role,agent)=>{
+        try{
+          await api.updateUserRole(uid,{role,agent_name:agent||null,action:'remove'});
+          fetchUsers();showMsg('Role removed','success');
+        }catch(e){showMsg(e?.rbac?.message||e.detail||'Error removing role','error');}
+      };
+      const handleDelete=async(uid,email)=>{if(!confirm('Delete user '+email+'?'))return;try{await api.deleteUser(uid);fetchUsers();showMsg('User deleted','info');}catch(e){showMsg(e?.rbac?.message||e.detail||'Error','error');}};
+
+      const msgColors={success:'text-green-600 bg-green-50 border-green-200',error:'text-red-600 bg-red-50 border-red-200',info:'text-blue-600 bg-blue-50 border-blue-200'};
+      const pendingInvites=invites.filter(i=>!i.accepted&&!i.expired);
+      const providerStyle=(p)=>({color:p==='google'?'#ea4335':p==='microsoft'?'#0078D4':'#6b7280',borderColor:p==='google'?'#ea4335':p==='microsoft'?'#0078D4':'#d1d5db',background:p==='google'?'#fef2f2':p==='microsoft'?'#e8f4fd':'#f9fafb'});
+
+      return (
+        <div>
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3"><span className="text-lg">&#128101;</span><span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>User Management</span>{sys.can_manage_users&&<span className="text-[10px] text-gray-400">{users.length} users</span>}{pendingInvites.length>0&&<span className="text-[10px] text-amber-600 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-full">{pendingInvites.length} pending</span>}</div>
+            {sys.can_invite_users && <button onClick={()=>{setInviting(!inviting);setInviteResult(null);}} className="text-white px-3.5 py-1.5 rounded-lg text-[11px] font-medium shadow-sm" style={{background:'#00BFFF'}}>+ Invite User</button>}
+          </div>
+          {msg && <div className={`text-[11px] border rounded-lg px-3 py-1.5 mb-3 ${msgColors[msgType]}`}>{msg}</div>}
+          {inviteResult && inviteResult.invite_link && (
+            <div className="bg-green-50 border border-green-200 rounded-xl p-4 mb-4 fade-in">
+              <div className="flex items-center justify-between mb-2">
+                <div className="text-[11px] font-semibold text-green-800">Invite link for {inviteResult.email} ({inviteResult.role}{inviteResult.agent_name?' @ '+inviteResult.agent_name:''})</div>
+                <span className="text-[9px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-300">Copy link &amp; share</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input className="flex-1 bg-white border border-green-200 rounded-lg px-3 py-2 text-[11px] font-mono text-gray-700" readOnly value={inviteResult.invite_link} onClick={e=>e.target.select()}/>
+                <button onClick={()=>handleCopyLink(inviteResult.invite_link)} className="text-white px-4 py-2 rounded-lg text-[11px] font-medium shadow-sm whitespace-nowrap" style={{background:copied?'#10b981':'#00BFFF'}}>{copied?'Copied!':'Copy Link'}</button>
+              </div>
+            </div>
+          )}
+          {inviting && (
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-4 fade-in">
+              <div className="text-sm font-bold mb-1" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>Invite New User</div>
+              <p className="text-[11px] text-gray-500 mb-3">New user will get this role when they accept the invite link.</p>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                <div><label className={lbl}>Email</label><input className={inp} placeholder="user@company.com" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></div>
+                <div><label className={lbl}>Name (optional)</label><input className={inp} placeholder="Full name" value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></div>
+                <div><label className={lbl}>Role</label>
+                  <select className={inp} value={form.role} onChange={e=>setForm({...form,role:e.target.value,agent_name:isSystemRole(e.target.value)?'':form.agent_name})}>
+                    {sys.can_invite_system_roles && <optgroup label="System-wide">{SYSTEM_ROLES.map(r=><option key={r} value={r}>{roleLabel(r)}</option>)}</optgroup>}
+                    <optgroup label="Agent-scoped">{AGENT_ROLES.map(r=><option key={r} value={r}>{roleLabel(r)}</option>)}</optgroup>
+                  </select>
+                </div>
+                {!isSystemRole(form.role) && (
+                  <div><label className={lbl}>Agent</label>
+                    <select className={inp} value={form.agent_name} onChange={e=>setForm({...form,agent_name:e.target.value})}>
+                      <option value="">Select agent...</option>
+                      {inviteAgents.map(a=><option key={a} value={a}>{a}</option>)}
+                    </select>
+                  </div>
+                )}
+              </div>
+              <div className="flex gap-2"><button onClick={handleInvite} disabled={sending||!form.email||(!isSystemRole(form.role)&&!form.agent_name)} className="text-white px-4 py-2 rounded-lg text-[11px] font-medium shadow-sm disabled:opacity-50" style={{background:'#00BFFF'}}>{sending?'Creating invite...':'Create Invitation'}</button><button onClick={()=>setInviting(false)} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-4 py-2 rounded-lg text-[11px]">Cancel</button></div>
+            </div>
+          )}
+          {pendingInvites.length>0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4">
+              <div className="text-[11px] font-semibold text-amber-800 mb-2">Pending Invitations</div>
+              <div className="space-y-1.5">{pendingInvites.map(i=>(
+                <div key={i.id} className="flex items-center justify-between bg-white rounded-lg px-3 py-2 border border-amber-100">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-medium text-gray-900">{i.email}</span>
+                    <span className="text-[8px] px-1.5 py-0.5 rounded-full font-semibold border" style={{color:roleColor(i.role),borderColor:roleColor(i.role)+'40',background:roleBg(i.role)}}>{roleLabel(i.role)}</span>
+                    {i.agent_name && <span className="text-[8px] px-1.5 py-0.5 rounded-full font-medium bg-gray-50 text-gray-600 border border-gray-200">{i.agent_name}</span>}
+                    <span className="text-[10px] text-gray-400">by {i.invited_by} &middot; expires {formatLocalTime(i.expires_at)}</span>
+                  </div>
+                  <button onClick={()=>handleRevoke(i.id)} className="text-[10px] text-red-400 hover:text-red-600">Revoke</button>
+                </div>
+              ))}</div>
+            </div>
+          )}
+          {sys.can_manage_users && (
+          <div className="space-y-2">
+            {users.map(u=>{
+              const roles = u.roles || [];
+              const isExpanded = expandedUser === u.id;
+              return (
+                <div key={u.id} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+                  <div className="flex items-center px-4 py-3 cursor-pointer hover:bg-gray-50 transition" onClick={()=>setExpandedUser(isExpanded?null:u.id)}>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-gray-900">{u.name||u.email.split('@')[0]}</span>
+                        <span className="text-[9px] px-1.5 py-0.5 rounded-full font-semibold border" style={providerStyle(u.provider)}>{u.provider}</span>
+                      </div>
+                      <div className="text-gray-400 text-[10px]">{u.email}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end mr-3">
+                      {roles.map((r,i)=>(
+                        <span key={i} className="text-[8px] px-1.5 py-0.5 rounded-full font-semibold border whitespace-nowrap" style={{color:roleColor(r.role),borderColor:roleColor(r.role)+'40',background:roleBg(r.role)}}>
+                          {r.agent ? r.agent+':'+roleLabel(r.role) : roleLabel(r.role)}
+                        </span>
+                      ))}
+                      {roles.length===0 && <span className="text-[9px] text-gray-400 italic">No roles</span>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-gray-400 whitespace-nowrap">{u.last_login?formatLocalTime(u.last_login):'Never'}</span>
+                      <svg className={`w-4 h-4 text-gray-400 transition-transform ${isExpanded?'rotate-180':''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"/></svg>
+                    </div>
+                  </div>
+                  {isExpanded && sys.can_change_any_role && (
+                    <div className="border-t border-gray-100 px-4 py-3 bg-gray-50 fade-in">
+                      <div className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider mb-2">Current Roles</div>
+                      <div className="flex flex-wrap gap-1.5 mb-3">
+                        {roles.map((r,i)=>(
+                          <div key={i} className="flex items-center gap-1 px-2 py-1 rounded-lg border" style={{borderColor:roleColor(r.role)+'40',background:roleBg(r.role)}}>
+                            <span className="text-[9px] font-semibold" style={{color:roleColor(r.role)}}>
+                              {r.agent ? r.agent+' : '+roleLabel(r.role) : roleLabel(r.role)}
+                            </span>
+                            <button onClick={(e)=>{e.stopPropagation();handleRemoveRole(u.id,r.role,r.agent);}} className="text-gray-400 hover:text-red-500 text-xs ml-0.5" title="Remove role">&times;</button>
+                          </div>
+                        ))}
+                        {roles.length===0 && <span className="text-[10px] text-gray-400 italic">No roles assigned</span>}
+                      </div>
+                      <div className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider mb-2">Add Role</div>
+                      <div className="flex items-end gap-2 flex-wrap">
+                        <div>
+                          <label className="text-[10px] text-gray-500 mb-0.5 block">Role</label>
+                          <select className="bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 text-[11px] text-gray-800 shadow-sm" value={addRole.role} onChange={e=>setAddRole({...addRole,role:e.target.value,agent:isSystemRole(e.target.value)?'':addRole.agent})}>
+                            {sys.can_invite_system_roles && <optgroup label="System-wide">{SYSTEM_ROLES.map(r=><option key={r} value={r}>{roleLabel(r)}</option>)}</optgroup>}
+                            <optgroup label="Agent-scoped">{AGENT_ROLES.map(r=><option key={r} value={r}>{roleLabel(r)}</option>)}</optgroup>
+                          </select>
+                        </div>
+                        {!isSystemRole(addRole.role) && (
+                          <div>
+                            <label className="text-[10px] text-gray-500 mb-0.5 block">Agent</label>
+                            <select className="bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 text-[11px] text-gray-800 shadow-sm" value={addRole.agent} onChange={e=>setAddRole({...addRole,agent:e.target.value})}>
+                              <option value="">Select agent...</option>
+                              {inviteAgents.map(a=><option key={a} value={a}>{a}</option>)}
+                            </select>
+                          </div>
+                        )}
+                        <button onClick={()=>handleAddRoleToUser(u.id)} disabled={!isSystemRole(addRole.role)&&!addRole.agent} className="text-white px-3 py-1.5 rounded-lg text-[10px] font-medium shadow-sm disabled:opacity-40" style={{background:'#00BFFF'}}>+ Add</button>
+                      </div>
+                      {sys.can_manage_users && (
+                        <div className="mt-3 pt-3 border-t border-gray-200">
+                          <button onClick={()=>handleDelete(u.id,u.email)} className="text-[10px] text-red-400 hover:text-red-600 font-medium">Delete user</button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {users.length===0 && <div className="text-center text-gray-400 py-8 bg-white rounded-xl border border-gray-200">No users</div>}
+          </div>
+          )}
+        </div>
+      );
+    }
+
+    function OAuthSection() {
+      const [configs,setConfigs]=useState([]); const [editing,setEditing]=useState(null);
+      const [form,setForm]=useState({provider:'google',client_id:'',client_secret:'',tenant_id:'',enabled:true,redirect_uri:''});
+      const [msg,setMsg]=useState('');
+      const fetchConfigs=async()=>{try{const r=await api.getOAuthConfigs();setConfigs(r);}catch(e){}};
+      useEffect(()=>{fetchConfigs();},[]);
+      const inp="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-800 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 shadow-sm w-full";
+      const lbl="text-[11px] font-semibold text-gray-700 mb-1 block";
+      const startEdit=(cfg)=>{setEditing(cfg.provider);setForm({...cfg,client_secret:''});};
+      const startNew=(prov)=>{setEditing('__new__');setForm({provider:prov,client_id:'',client_secret:'',tenant_id:'',enabled:true,redirect_uri:window.location.origin+'/api/auth/'+prov+'/callback'});};
+      const handleSave=async()=>{setMsg('');try{await api.saveOAuthConfig(form);setMsg('Saved');setEditing(null);fetchConfigs();}catch(e){setMsg(e.detail||'Error');}};
+      const oauthProviders=[
+        {id:'google',label:'Google OAuth',color:'#ea4335',icon:'G'},
+        {id:'microsoft',label:'Microsoft Entra ID',color:'#0078D4',icon:'M'},
+      ];
+      return (
+        <div>
+          <div className="flex items-center gap-3 mb-4"><span className="text-lg">&#128274;</span><span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>OAuth Configuration</span></div>
+          {msg && <div className="text-[11px] text-green-600 bg-green-50 border border-green-200 rounded-lg px-3 py-1.5 mb-3">{msg}</div>}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+            {oauthProviders.map(op=>{
+              const cfg=configs.find(c=>c.provider===op.id);
+              return (
+                <div key={op.id} className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2"><span className="w-7 h-7 rounded-lg flex items-center justify-center text-white font-bold text-sm" style={{background:op.color}}>{op.icon}</span><span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>{op.label}</span></div>
+                    {cfg ? <span className={`text-[9px] px-2 py-0.5 rounded-full font-semibold ${cfg.enabled?'bg-green-50 text-green-600 border border-green-200':'bg-gray-50 text-gray-500 border border-gray-200'}`}>{cfg.enabled?'Enabled':'Disabled'}</span> : <span className="text-[9px] px-2 py-0.5 rounded-full font-semibold bg-gray-50 text-gray-400 border border-gray-200">Not configured</span>}
+                  </div>
+                  {cfg && <div className="text-[10px] text-gray-500 mb-2"><div>Client ID: <span className="font-mono text-gray-700">{cfg.client_id.slice(0,20)}...</span></div><div>Secret: <span className="font-mono text-gray-700">{cfg.client_secret_set?'Set':'Not set'}</span></div>{cfg.redirect_uri && <div>Redirect: <span className="font-mono text-gray-700 break-all">{cfg.redirect_uri}</span></div>}</div>}
+                  <button onClick={()=>cfg?startEdit(cfg):startNew(op.id)} className="text-[11px] font-medium px-3 py-1 rounded-lg border border-gray-200 bg-white hover:bg-gray-50" style={{color:op.color}}>{cfg?'Edit':'Configure'}</button>
+                </div>
+              );
+            })}
+          </div>
+          {editing && (
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-4 fade-in">
+              <div className="flex items-center justify-between mb-4"><span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>Configure {form.provider==='google'?'Google':'Microsoft'} OAuth</span><button onClick={()=>setEditing(null)} className="text-gray-400 hover:text-gray-600 text-lg font-bold">&times;</button></div>
+              <div className="grid grid-cols-2 gap-4 mb-4">
+                <div><label className={lbl}>Client ID</label><input className={inp} placeholder="Application client ID" value={form.client_id} onChange={e=>setForm({...form,client_id:e.target.value})}/></div>
+                <div><label className={lbl}>Client Secret</label><input className={inp} type="password" placeholder={configs.find(c=>c.provider===form.provider)?.client_secret_set?'Leave blank to keep current':'Client secret'} value={form.client_secret} onChange={e=>setForm({...form,client_secret:e.target.value})}/></div>
+                {form.provider==='microsoft' && <div><label className={lbl}>Tenant ID</label><input className={inp} placeholder="Azure AD tenant ID or 'common'" value={form.tenant_id} onChange={e=>setForm({...form,tenant_id:e.target.value})}/></div>}
+                <div><label className={lbl}>Redirect URI</label><input className={inp} placeholder={window.location.origin+'/api/auth/'+form.provider+'/callback'} value={form.redirect_uri} onChange={e=>setForm({...form,redirect_uri:e.target.value})}/></div>
+              </div>
+              <div className="flex items-center gap-4 mb-4"><label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})} className="w-4 h-4 rounded border-gray-300 accent-cyan-500"/><span className="text-xs font-medium text-gray-700">Enabled</span></label></div>
+              <div className="flex gap-2"><button onClick={handleSave} className="text-white px-4 py-2 rounded-lg text-[11px] font-medium shadow-sm" style={{background:'#00BFFF'}}>Save</button><button onClick={()=>setEditing(null)} className="bg-gray-100 hover:bg-gray-200 text-gray-600 px-4 py-2 rounded-lg text-[11px]">Cancel</button></div>
+            </div>
+          )}
+          <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-[11px] text-blue-800">
+            <div className="font-semibold mb-1">Swagger API Docs</div>
+            <div>Full API documentation is available at <a href="/docs" target="_blank" className="underline font-mono">/docs</a> (Swagger UI) and <a href="/redoc" target="_blank" className="underline font-mono">/redoc</a> (ReDoc).</div>
+          </div>
+        </div>
+      );
+    }
+
+    function SmtpSection() {
+      const [cfg,setCfg]=useState({host:'',port:587,username:'',password:'',from_address:'',use_tls:true,password_set:false});
+      const [msg,setMsg]=useState(''); const [testing,setTesting]=useState(false);
+      const fetchCfg=async()=>{try{const r=await api.getSmtpConfig();setCfg({...r,password:''});}catch(e){}};
+      useEffect(()=>{fetchCfg();},[]);
+      const inp="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-800 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100 shadow-sm w-full";
+      const lbl="text-[11px] font-semibold text-gray-700 mb-1 block";
+      const handleSave=async()=>{setMsg('');try{await api.saveSmtpConfig(cfg);setMsg('SMTP configuration saved');fetchCfg();}catch(e){setMsg(e.detail||'Error saving');}};
+      const handleTest=async()=>{setTesting(true);setMsg('');try{const r=await api.testSmtp();setMsg('Test email sent to '+r.to);}catch(e){setMsg(e.detail||'Test failed');}setTesting(false);};
+      return (
+        <div>
+          <div className="flex items-center gap-3 mb-4"><span className="text-lg">&#9993;</span><span className="text-sm font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>SMTP Configuration</span></div>
+          <p className="text-[11px] text-gray-500 mb-4">Required for sending invitation emails. Configure your SMTP server details below.</p>
+          {msg && <div className="text-[11px] text-blue-600 bg-blue-50 border border-blue-200 rounded-lg px-3 py-1.5 mb-3">{msg}</div>}
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-4">
+            <div className="grid grid-cols-2 gap-4 mb-4">
+              <div><label className={lbl}>SMTP Host</label><input className={inp} placeholder="smtp.gmail.com" value={cfg.host} onChange={e=>setCfg({...cfg,host:e.target.value})}/></div>
+              <div><label className={lbl}>Port</label><input className={inp} type="number" placeholder="587" value={cfg.port} onChange={e=>setCfg({...cfg,port:parseInt(e.target.value)||587})}/></div>
+              <div><label className={lbl}>Username</label><input className={inp} placeholder="alerts@company.com" value={cfg.username} onChange={e=>setCfg({...cfg,username:e.target.value})}/></div>
+              <div><label className={lbl}>Password</label><input className={inp} type="password" placeholder={cfg.password_set?'Leave blank to keep current':'SMTP password'} value={cfg.password} onChange={e=>setCfg({...cfg,password:e.target.value})}/></div>
+              <div><label className={lbl}>From Address</label><input className={inp} placeholder="Agentic Alerts <alerts@company.com>" value={cfg.from_address} onChange={e=>setCfg({...cfg,from_address:e.target.value})}/></div>
+              <div className="flex items-end"><label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={cfg.use_tls} onChange={e=>setCfg({...cfg,use_tls:e.target.checked})} className="w-4 h-4 rounded border-gray-300 accent-cyan-500"/><span className="text-xs font-medium text-gray-700">Use TLS (STARTTLS)</span></label></div>
+            </div>
+            <div className="flex gap-2">
+              <button onClick={handleSave} className="text-white px-4 py-2 rounded-lg text-[11px] font-medium shadow-sm" style={{background:'#00BFFF'}}>Save</button>
+              <button onClick={handleTest} disabled={testing||!cfg.host} className="bg-white border border-gray-200 px-4 py-2 rounded-lg text-[11px] font-medium shadow-sm hover:bg-gray-50 disabled:opacity-50" style={{color:'#080943'}}>{testing?'Sending...':'Send Test Email'}</button>
+            </div>
+          </div>
+          <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-[11px] text-blue-800">
+            <div className="font-semibold mb-1">Swagger API Docs</div>
+            <div>Full API documentation is available at <a href="/docs" target="_blank" className="underline font-mono">/docs</a> (Swagger UI) and <a href="/redoc" target="_blank" className="underline font-mono">/redoc</a> (ReDoc).</div>
+          </div>
+        </div>
+      );
+    }
+
+    /* ── Invite Accept Page (for users clicking the invite link) ── */
+
+    function InviteAcceptPage({ token, onDone }) {
+      const [info,setInfo]=useState(null); const [error,setError]=useState('');
+      const [password,setPassword]=useState(''); const [name,setName]=useState('');
+      const [loading,setLoading]=useState(true); const [submitting,setSubmitting]=useState(false);
+
+      useEffect(()=>{
+        api.getInviteInfo(token).then(r=>{setInfo(r);setName(r.name||'');setLoading(false);}).catch(e=>{setError(e.detail||'Invalid or expired invitation');setLoading(false);});
+      },[token]);
+
+      const handleAccept=async()=>{
+        if(!password||password.length<6){setError('Password must be at least 6 characters');return;}
+        setSubmitting(true);setError('');
+        try{await api.acceptInvite({token,password,name});onDone();}catch(e){setError(e.detail||'Failed to accept invitation');}
+        setSubmitting(false);
+      };
+
+      return (
+        <div className="min-h-screen flex items-center justify-center" style={{background:'linear-gradient(135deg,#080943 0%,#0D1266 50%,#1A237E 100%)'}}>
+          <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md fade-in">
+            <div className="text-center mb-6">
+              <h1 className="text-xl font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>Accept Invitation</h1>
+              <p className="text-xs text-gray-500 mt-1">Set your password to activate your account</p>
+            </div>
+            {loading && <div className="text-center text-gray-400 py-8">Loading invitation...</div>}
+            {error && <div className="bg-red-50 border border-red-200 text-red-700 text-[11px] rounded-lg px-3 py-2 mb-4">{error}</div>}
+            {info && !loading && (
+              <div>
+                <div className="bg-gray-50 rounded-lg p-3 mb-4 text-xs"><div className="text-gray-500">Invited as</div><div className="font-semibold text-gray-900">{info.email}</div><div className="text-gray-500 mt-1">Role: <span className="font-semibold capitalize">{info.role}</span></div><div className="text-gray-400 mt-1">Invited by {info.invited_by}</div></div>
+                <div className="mb-3"><label className="text-[11px] font-semibold text-gray-700 mb-1 block">Your Name</label><input className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100" placeholder="Full name" value={name} onChange={e=>setName(e.target.value)}/></div>
+                <div className="mb-4"><label className="text-[11px] font-semibold text-gray-700 mb-1 block">Set Password</label><input className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100" type="password" placeholder="Min 6 characters" value={password} onChange={e=>setPassword(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')handleAccept();}}/></div>
+                <button onClick={handleAccept} disabled={submitting||!password} className="w-full text-white py-2.5 rounded-lg text-sm font-semibold disabled:opacity-50 transition shadow-sm" style={{background:'#00BFFF'}}>{submitting?'Creating account...':'Activate Account'}</button>
+              </div>
+            )}
+            {!loading && !info && <div className="text-center"><a href="/" className="text-[11px] font-medium" style={{color:'#00BFFF'}}>Go to login</a></div>}
+          </div>
+        </div>
+      );
+    }
+
+    /* ── Login Page ── */
+
+    function LoginPage({ onLogin }) {
+      const [mode,setMode]=useState('login'); // login | setup
+      const [providers,setProviders]=useState({google:false,microsoft:false,setup_required:false});
+      const [email,setEmail]=useState(''); const [password,setPassword]=useState(''); const [name,setName]=useState('');
+      const [error,setError]=useState(''); const [loading,setLoading]=useState(false);
+
+      useEffect(()=>{
+        api.providers().then(p=>{setProviders(p);if(p.setup_required)setMode('setup');}).catch(()=>{});
+      },[]);
+
+      const handleLogin=async()=>{
+        if(!email||!password)return;setLoading(true);setError('');
+        try{await api.login(email,password);onLogin();}catch(e){setError(e.detail||'Login failed');}setLoading(false);
+      };
+      const handleSetup=async()=>{
+        if(!email||!password)return;setLoading(true);setError('');
+        try{await api.setup({email,password,name});onLogin();}catch(e){setError(e.detail||'Setup failed');}setLoading(false);
+      };
+      const handleKeyDown=(e)=>{if(e.key==='Enter'){mode==='setup'?handleSetup():handleLogin();}};
+
+      return (
+        <div className="min-h-screen flex items-center justify-center" style={{background:'linear-gradient(135deg,#080943 0%,#0D1266 50%,#1A237E 100%)'}}>
+          <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md fade-in">
+            <div className="text-center mb-6">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" className="mx-auto mb-3">
+                <path d="M12 2L3 7v6c0 5.25 3.83 10.17 9 11.38C17.17 23.17 21 18.25 21 13V7l-9-5z" fill="#00BFFF" opacity="0.15"/>
+                <path d="M12 2L3 7v6c0 5.25 3.83 10.17 9 11.38C17.17 23.17 21 18.25 21 13V7l-9-5z" stroke="#00BFFF" strokeWidth="1.5" fill="none"/>
+                <circle cx="12" cy="12" r="3" stroke="#00BFFF" strokeWidth="1.5" fill="none"/>
+                <path d="M12 9V6M12 18v-3M15 12h3M6 12h3" stroke="#00BFFF" strokeWidth="1.5" strokeLinecap="round"/>
+              </svg>
+              <h1 className="text-xl font-bold" style={{color:'#080943',fontFamily:'Wix Madefor Display'}}>{mode==='setup'?'Initial Setup':'Alert Dashboard'}</h1>
+              <p className="text-xs text-gray-500 mt-1">{mode==='setup'?'Create the first superadmin account':'Sign in to continue'}</p>
+            </div>
+
+            {error && <div className="bg-red-50 border border-red-200 text-red-700 text-[11px] rounded-lg px-3 py-2 mb-4">{error}</div>}
+
+            {mode==='setup' && <div className="mb-3"><label className="text-[11px] font-semibold text-gray-700 mb-1 block">Name</label><input className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100" placeholder="Admin name" value={name} onChange={e=>setName(e.target.value)} onKeyDown={handleKeyDown}/></div>}
+            <div className="mb-3"><label className="text-[11px] font-semibold text-gray-700 mb-1 block">Email</label><input className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100" type="email" placeholder="you@company.com" value={email} onChange={e=>setEmail(e.target.value)} onKeyDown={handleKeyDown}/></div>
+            <div className="mb-4"><label className="text-[11px] font-semibold text-gray-700 mb-1 block">Password</label><input className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100" type="password" placeholder="Password" value={password} onChange={e=>setPassword(e.target.value)} onKeyDown={handleKeyDown}/></div>
+            <button onClick={mode==='setup'?handleSetup:handleLogin} disabled={loading||!email||!password} className="w-full text-white py-2.5 rounded-lg text-sm font-semibold disabled:opacity-50 transition shadow-sm mb-4" style={{background:'#00BFFF'}}>{loading?'Please wait...':(mode==='setup'?'Create Account':'Sign In')}</button>
+
+            {mode!=='setup' && (providers.google || providers.microsoft) && (
+              <div>
+                <div className="flex items-center gap-3 mb-4"><div className="flex-1 h-px bg-gray-200"></div><span className="text-[10px] text-gray-400 uppercase">or continue with</span><div className="flex-1 h-px bg-gray-200"></div></div>
+                <div className="flex gap-3">
+                  {providers.google && <a href="/api/auth/google" className="flex-1 flex items-center justify-center gap-2 border border-gray-200 rounded-lg py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Google</a>}
+                  {providers.microsoft && <a href="/api/auth/microsoft" className="flex-1 flex items-center justify-center gap-2 border border-gray-200 rounded-lg py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition"><svg width="18" height="18" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>Microsoft</a>}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    /* ── Utility ── */
+
+    function groupByRun(alerts) {
+      if (!alerts.length) return [];
+      const sorted = [...alerts].sort((a,b)=>(b.created_at||'').localeCompare(a.created_at||''));
+      const buckets = []; let currentKey = null;
+      sorted.forEach(a=>{ const key=(a.created_at||'').slice(0,16); if(key!==currentKey){currentKey=key;buckets.push({runTime:key,alerts:[]});} buckets[buckets.length-1].alerts.push(a); });
+      return buckets;
+    }
+    function toLocalDate(ts) { if(!ts)return null; try{let s=ts.replace(' ','T');if(!s.endsWith('Z')&&!s.includes('+'))s+='Z';return new Date(s);}catch(e){return null;} }
+    function formatLocalTime(ts) { const d=toLocalDate(ts); if(!d||isNaN(d))return ts||''; return d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:true}); }
+    function formatRunTime(ts) {
+      if(!ts)return{pretty:'Unknown',ago:''};const d=toLocalDate(ts);if(!d||isNaN(d))return{pretty:ts,ago:''};
+      const now=new Date(),diff=Math.floor((now-d)/60000);
+      let ago='';if(diff<1)ago='just now';else if(diff<60)ago=diff+'m ago';else if(diff<1440)ago=Math.floor(diff/60)+'h '+diff%60+'m ago';else ago=Math.floor(diff/1440)+'d ago';
+      return{pretty:d.toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:true}),ago};
+    }
+
+    function Paginator({ page, totalPages, setPage }) {
+      if (totalPages<=1) return null;
+      const [draft,setDraft]=useState(String(page+1));
+      React.useEffect(()=>setDraft(String(page+1)),[page]);
+      const commit=()=>{const n=parseInt(draft,10);if(!isNaN(n)&&n>=1&&n<=totalPages){setPage(n-1);}else{setDraft(String(page+1));}};
+      const btn = "w-7 h-7 flex items-center justify-center rounded-md bg-white border border-gray-200 hover:bg-gray-50 disabled:text-gray-300 disabled:cursor-not-allowed transition shadow-sm";
+      return (
+        <div className="flex items-center gap-1">
+          <button onClick={()=>setPage(0)} disabled={page<=0} className={btn} style={{color:'#080943'}} title="First"><svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M11 19l-7-7 7-7M18 19l-7-7 7-7"/></svg></button>
+          <button onClick={()=>setPage(page-1)} disabled={page<=0} className={btn} style={{color:'#00BFFF'}}><svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7"/></svg></button>
+          <input type="text" value={draft} onChange={e=>setDraft(e.target.value)} onBlur={commit} onKeyDown={e=>{if(e.key==='Enter')commit();}} className="w-8 h-7 text-center rounded-md text-[11px] font-semibold text-white border-0 outline-none shadow-sm" style={{background:'#00BFFF',fontFamily:'Wix Madefor Display'}}/>
+          <span className="text-[10px] text-gray-400">/ {totalPages}</span>
+          <button onClick={()=>setPage(page+1)} disabled={page>=totalPages-1} className={btn} style={{color:'#00BFFF'}}><svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"/></svg></button>
+          <button onClick={()=>setPage(totalPages-1)} disabled={page>=totalPages-1} className={btn} style={{color:'#080943'}} title="Last"><svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 5l7 7-7 7M6 5l7 7-7 7"/></svg></button>
+        </div>
+      );
+    }
+
+    /* RunTimeBanner removed — replaced by severity pie in RunCharts */
+
+    /* ── App ── */
+
+    function AgentView({ agentName, ui }) {
+      const agentCaps = (ui?.agents || {})[agentName] || {};
+      const [runs,setRuns]=useState([]); const [alerts,setAlerts]=useState([]);
+      const [stats,setStats]=useState({total:0,open:0,resolved:0,runbooks:0,from_memory:0});
+      const [runbooks,setRunbooks]=useState([]);
+      const [filters,setFilters]=useState({search:'',severity:'',namespace:'',alertname:'',status:'',source:''});
+      const [subTab,setSubTab]=useState('alerts');
+      const [loading,setLoading]=useState(true); const [loadingAlerts,setLoadingAlerts]=useState(false);
+      const [page,setPage]=useState(0); const ALERTS_PER_PAGE=12; const [alertPage,setAlertPage]=useState(0);
+      const [hoursWindow,setHoursWindow]=useState(8); const [timeMode,setTimeMode]=useState('preset');
+      const [customStart,setCustomStart]=useState(''); const [customEnd,setCustomEnd]=useState('');
+
+      const timeParams = useCallback(()=>{
+        if(timeMode==='custom'&&customStart&&customEnd){const s=new Date(customStart).toISOString().replace('T',' ').slice(0,19);const e=new Date(customEnd).toISOString().replace('T',' ').slice(0,19);return{start:s,end:e};}
+        return{hours:hoursWindow};
+      },[hoursWindow,timeMode,customStart,customEnd]);
+
+      const fetchRuns = useCallback(async () => {
+        try {
+          const ap = {agent:agentName};
+          const [rn,s,r] = await Promise.all([api.getRuns({...timeParams(),...ap}),api.getStats(ap),api.getRunbooks(ap)]);
+          setRuns(rn.runs||[]); setStats(s);
+          setRunbooks(r.runbooks||[]);
+        } catch(e) {}
+        setLoading(false);
+      },[timeParams,agentName]);
+
+      const fetchAlerts = useCallback(async (runKey) => {
+        if(!runKey){setAlerts([]);return;} setLoadingAlerts(true);
+        try{const a=await api.getAlerts({run:runKey,agent:agentName});setAlerts(a.alerts||[]);}catch(e){}
+        setLoadingAlerts(false);
+      },[agentName]);
+
+      useEffect(()=>{setLoading(true);setPage(0);setAlertPage(0);fetchRuns();},[fetchRuns]);
+      useEffect(()=>{const id=setInterval(fetchRuns,30000);return()=>clearInterval(id);},[fetchRuns]);
+
+      const safePage=Math.min(page,Math.max(runs.length-1,0));
+      const currentRunMeta=runs[safePage]||null;
+
+      useEffect(()=>{if(currentRunMeta)fetchAlerts(currentRunMeta.run_key);else setAlerts([]);},[currentRunMeta?.run_key,fetchAlerts]);
+      const fetchData=useCallback(()=>{fetchRuns();if(currentRunMeta)fetchAlerts(currentRunMeta.run_key);},[fetchRuns,fetchAlerts,currentRunMeta]);
+
+      const handleResolve=async(id,resolution)=>{await api.resolveAlert(id,resolution);fetchData();};
+      const handleEdit=async(id,resolution)=>{await api.updateAlert(id,{resolution});fetchData();};
+
+      const alertnames=[...new Set(alerts.map(a=>a.alertname).filter(Boolean))].sort();
+      const namespaces=[...new Set(alerts.map(a=>a.namespace).filter(Boolean))].sort();
+      const sevOrder={critical:0,warning:1,info:2};
+      const allFiltered=alerts.filter(a=>{
+        if(filters.search&&!JSON.stringify(a).toLowerCase().includes(filters.search.toLowerCase()))return false;
+        if(filters.severity&&(a.severity||'').toLowerCase()!==filters.severity)return false;
+        if(filters.namespace&&a.namespace!==filters.namespace)return false;
+        if(filters.alertname&&a.alertname!==filters.alertname)return false;
+        if(filters.status&&a.status!==filters.status)return false;
+        if(filters.source&&a.source!==filters.source)return false;
+        return true;
+      });
+      const currentRun=currentRunMeta?{runTime:currentRunMeta.run_key,alerts:allFiltered}:{runTime:'',alerts:[]};
+      const sortedRunAlerts=[...allFiltered].sort((a,b)=>{const ra=a.status==='resolved'?1:0;const rb2=b.status==='resolved'?1:0;if(ra!==rb2)return ra-rb2;return(sevOrder[(a.severity||'').toLowerCase()]??3)-(sevOrder[(b.severity||'').toLowerCase()]??3);});
+      const totalAlertPages=Math.max(1,Math.ceil(sortedRunAlerts.length/ALERTS_PER_PAGE));
+      const safeAlertPage=Math.min(alertPage,totalAlertPages-1);
+      const pageAlerts=sortedRunAlerts.slice(safeAlertPage*ALERTS_PER_PAGE,(safeAlertPage+1)*ALERTS_PER_PAGE);
+
+      const runTime = currentRunMeta ? formatRunTime(currentRunMeta.run_key) : {pretty:'',ago:''};
+
+      return (
+        <div>
+          <div className="flex items-center justify-between mb-3 gap-2">
+            <div className="flex gap-1.5 items-center">
+              <div className="flex gap-0.5 items-center bg-gray-100 rounded-lg p-0.5">
+                {['alerts','runbooks'].map(t=>(
+                  <button key={t} onClick={()=>setSubTab(t)} className={`px-3 py-1.5 rounded-md text-[11px] font-semibold transition capitalize whitespace-nowrap ${subTab===t?'bg-white shadow-sm text-gray-800':'text-gray-500 hover:text-gray-700'}`} style={{fontFamily:'Wix Madefor Display'}}>
+                    {t==='alerts'?`Alerts (${currentRunMeta?currentRunMeta.total:'0'})`:`Runbooks (${runbooks.length})`}
+                  </button>
+                ))}
+              </div>
+              <select className="bg-white border border-gray-200 rounded-md px-2 py-1.5 text-[11px] text-gray-600 focus:border-cyan-400 focus:outline-none shadow-sm cursor-pointer" value={timeMode==='custom'?'custom':hoursWindow} onChange={e=>{if(e.target.value==='custom'){setTimeMode('custom');}else{setTimeMode('preset');setHoursWindow(Number(e.target.value));}setPage(0);setAlertPage(0);}}>
+                <option value={4}>Last 4 hours</option><option value={8}>Last 8 hours</option><option value={12}>Last 12 hours</option><option value={24}>Last 24 hours</option><option value={48}>Last 2 days</option><option value={72}>Last 3 days</option><option value={168}>Last 7 days</option><option value="custom">Custom range</option>
+              </select>
+              <button type="button" onClick={()=>fetchData()} className="bg-white border border-gray-200 rounded-md p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-50 transition shadow-sm cursor-pointer" title="Refresh">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M21 2v6h-6" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/><path d="M3 22v-6h6" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              {subTab==='alerts'&&runs.length>0&&(<><span className="text-[10px] text-gray-400 whitespace-nowrap">Run {safePage+1}/{runs.length}</span>{runs.length>1&&<Paginator page={safePage} totalPages={runs.length} setPage={p=>{setPage(p);setAlertPage(0);}}/>}</>)}
+            </div>
+          </div>
+          {timeMode==='custom'&&(
+            <div className="flex gap-1.5 items-center mb-3 pl-1">
+              <span className="text-[10px] text-gray-400">From</span>
+              <input type="datetime-local" className="bg-white border border-gray-200 rounded-md px-2 py-1 text-[11px] text-gray-600 shadow-sm" value={customStart} onChange={e=>{setCustomStart(e.target.value);setPage(0);setAlertPage(0);}}/>
+              <span className="text-[10px] text-gray-400">To</span>
+              <input type="datetime-local" className="bg-white border border-gray-200 rounded-md px-2 py-1 text-[11px] text-gray-600 shadow-sm" value={customEnd} onChange={e=>{setCustomEnd(e.target.value);setPage(0);setAlertPage(0);}}/>
+            </div>
+          )}
+          {subTab==='alerts'&&(
+            <>
+              {!loading&&currentRunMeta&&<RunCharts run={currentRun} runMeta={currentRunMeta}/>}
+              <Filters filters={filters} setFilters={f=>{setFilters(f);setPage(0);setAlertPage(0);}} alertnames={alertnames} namespaces={namespaces}/>
+              {currentRunMeta&&<p className="text-center text-[10px] text-gray-400 -mb-1 mt-0" style={{fontFamily:'Wix Madefor Display',lineHeight:'1'}}>{runTime.pretty} <span className="text-gray-300 ml-1">{runTime.ago}</span></p>}
+              {loading?<div className="text-center text-gray-400 py-16">Loading...</div>
+               :runs.length===0?<div className="text-center text-gray-400 py-16">No alerts in this time window</div>
+               :loadingAlerts?<div className="text-center text-gray-400 py-16">Loading alerts...</div>
+               :(
+                <>
+                  {sortedRunAlerts.length>ALERTS_PER_PAGE&&(<div className="flex items-center justify-between mb-2 px-1"><span className="text-[10px] text-gray-400">{safeAlertPage*ALERTS_PER_PAGE+1}&ndash;{Math.min((safeAlertPage+1)*ALERTS_PER_PAGE,sortedRunAlerts.length)} of {sortedRunAlerts.length}</span><Paginator page={safeAlertPage} totalPages={totalAlertPages} setPage={setAlertPage}/></div>)}
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">{pageAlerts.map(a=><AlertCard key={a.id} alert={a} onResolve={handleResolve} onEdit={handleEdit} agentCaps={agentCaps}/>)}</div>
+                  {sortedRunAlerts.length>ALERTS_PER_PAGE&&(<div className="flex items-center justify-between mt-2 px-1"><span className="text-[10px] text-gray-400">{safeAlertPage*ALERTS_PER_PAGE+1}&ndash;{Math.min((safeAlertPage+1)*ALERTS_PER_PAGE,sortedRunAlerts.length)} of {sortedRunAlerts.length}</span><Paginator page={safeAlertPage} totalPages={totalAlertPages} setPage={setAlertPage}/></div>)}
+                </>
+              )}
+            </>
+          )}
+          {subTab==='runbooks'&&<RunbooksPanel runbooks={runbooks} stats={stats} onRefresh={fetchData} agentCaps={agentCaps}/>}
+        </div>
+      );
+    }
+
+    const AGENT_COLORS = ['#00BFFF','#7c3aed','#059669','#ea580c','#0284c7','#d946ef'];
+
+    function RbacToast({ toast, onDismiss }) {
+      if (!toast) return null;
+      const isErr = toast.type === 'error';
+      return (
+        <div className="fixed top-4 right-4 z-[100] max-w-sm animate-in fade-in" style={{animation:'fadeIn 0.3s ease-out'}}>
+          <div className={`rounded-xl shadow-lg border p-4 ${isErr ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'}`}>
+            <div className="flex items-start gap-3">
+              <span className="text-lg">{isErr ? '\u{1F6AB}' : '\u26A0\uFE0F'}</span>
+              <div className="flex-1 min-w-0">
+                <div className={`text-[12px] font-bold mb-0.5 ${isErr ? 'text-red-800' : 'text-amber-800'}`}>{toast.title}</div>
+                <div className={`text-[11px] ${isErr ? 'text-red-600' : 'text-amber-600'}`}>{toast.message}</div>
+                {toast.hint && <div className="text-[10px] text-gray-500 mt-1 italic">{toast.hint}</div>}
+              </div>
+              <button onClick={onDismiss} className="text-gray-400 hover:text-gray-600 text-sm font-bold">&times;</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function App() {
+      const [user,setUser]=useState(null); const [authLoading,setAuthLoading]=useState(true);
+      const [agentTabs,setAgentTabs]=useState([]);
+      const [activeKey,setActiveKey]=useState(null);
+      const [settingsOpen,setSettingsOpen]=useState(false);
+      const [rbacToast,setRbacToast]=useState(null);
+
+      const checkAuth = useCallback(async () => {
+        try { const u = await api.me(); setUser(u); } catch(e) { setUser(null); }
+        setAuthLoading(false);
+      }, []);
+
+      useEffect(()=>{checkAuth();},[checkAuth]);
+      useEffect(()=>{
+        const handler=()=>{setUser(null);setAuthLoading(false);};
+        window.addEventListener('agentic:unauthorized',handler);
+
+        const rbacHandler = (e) => {
+          const err = e.detail;
+          const MESSAGES = {
+            PERMISSION_DENIED: { title: 'Permission Denied', type: 'error' },
+            AGENT_ACCESS_DENIED: { title: 'Agent Access Denied', type: 'error' },
+            AUTHENTICATION_REQUIRED: { title: 'Session Expired', type: 'error' },
+            ROLE_ESCALATION_DENIED: { title: 'Role Escalation Denied', type: 'error' },
+            DUPLICATE_RESOURCE: { title: 'Already Exists', type: 'warning' },
+            SELF_ROLE_CHANGE: { title: 'Not Allowed', type: 'warning' },
+            SELF_DELETE: { title: 'Not Allowed', type: 'warning' },
+          };
+          const meta = MESSAGES[err.code] || { title: 'Access Error', type: 'error' };
+          setRbacToast({ ...meta, message: err.message, hint: err.hint });
+          setTimeout(() => setRbacToast(null), 8000);
+        };
+        window.addEventListener('agentic:rbac-error', rbacHandler);
+
+        return ()=>{
+          window.removeEventListener('agentic:unauthorized',handler);
+          window.removeEventListener('agentic:rbac-error',rbacHandler);
+        };
+      },[]);
+
+      useEffect(()=>{
+        api.getConfiguredAgentTabs().then(r=>{
+          const list = r.agents||[];
+          setAgentTabs(list);
+          if(list.length>0 && !activeKey) setActiveKey(list[0].key);
+        }).catch(()=>{});
+      },[]);
+
+      const userRole = user?.role || 'reader';
+      const userRoles = user?.roles || [];
+      const ui = user?.ui || { agents: {}, system: {} };
+      const sys = ui.system || {};
+
+      const visibleTabs = useMemo(() => {
+        if (!agentTabs.length) return [];
+        const agentCaps = ui.agents || {};
+        return agentTabs.filter(t => {
+          const cap = agentCaps[t.key];
+          return !cap || cap.visible;
+        });
+      }, [agentTabs, ui.agents]);
+
+      const isAdmin = sys.show_admin_panel || false;
+      const isSuperAdmin = sys.can_configure_oauth || false;
+
+      const handleLogout=async()=>{try{await api.logout();}catch(e){}setUser(null);};
+
+      const inviteToken = new URLSearchParams(window.location.search).get('invite');
+      if (inviteToken) return <InviteAcceptPage token={inviteToken} onDone={()=>{window.history.replaceState({},'','/');checkAuth();}}/>;
+
+      if (authLoading) return <div className="min-h-screen flex items-center justify-center" style={{background:'#080943'}}><div className="text-white text-sm">Loading...</div></div>;
+      if (!user) return <LoginPage onLogin={checkAuth}/>;
+
+      return (
+        <div className="min-h-screen" style={{background:'#f8fafc'}}>
+          <div className="header-bar px-6 py-2.5">
+            <div className="max-w-7xl mx-auto flex justify-between items-center">
+              <div className="flex items-center gap-3">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M12 2L3 7v6c0 5.25 3.83 10.17 9 11.38C17.17 23.17 21 18.25 21 13V7l-9-5z" fill="white" opacity="0.15"/>
+                  <path d="M12 2L3 7v6c0 5.25 3.83 10.17 9 11.38C17.17 23.17 21 18.25 21 13V7l-9-5z" stroke="white" strokeWidth="1.5" fill="none"/>
+                  <circle cx="12" cy="12" r="3" stroke="white" strokeWidth="1.5" fill="none"/>
+                  <path d="M12 9V6M12 18v-3M15 12h3M6 12h3" stroke="white" strokeWidth="1.5" strokeLinecap="round"/>
+                </svg>
+                <span className="text-sm font-bold text-white" style={{fontFamily:'Wix Madefor Display'}}>Alert Dashboard</span>
+                <div className="h-5 w-px bg-white/20 mx-1"></div>
+                <div className="flex gap-0.5">
+                  {visibleTabs.map((a,i)=>(
+                    <button key={a.key} onClick={()=>{setActiveKey(a.key);setSettingsOpen(false);}} className={`px-3 py-1.5 rounded-md text-[11px] font-semibold transition flex items-center gap-1.5 ${activeKey===a.key&&!settingsOpen?'bg-white/15 text-white':'text-white/50 hover:text-white/80 hover:bg-white/5'}`} style={{fontFamily:'Wix Madefor Display'}}>
+                      <span className="w-2 h-2 rounded-full" style={{background:AGENT_COLORS[i%AGENT_COLORS.length]}}></span>
+                      {a.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                {isAdmin && (
+                  <button onClick={()=>setSettingsOpen(!settingsOpen)} className={`w-7 h-7 flex items-center justify-center rounded-md transition ${settingsOpen?'bg-white/15 text-white':'text-white/50 hover:text-white/80 hover:bg-white/5'}`} title="Settings">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  </button>
+                )}
+                <div className="h-5 w-px bg-white/20"></div>
+                <div className="text-right">
+                  <div className="text-white text-[11px] font-medium">{user.name||user.email}</div>
+                  <div className="flex items-center gap-1 justify-end">
+                    {userRoles.slice(0,3).map((r,i)=>(
+                      <span key={i} className="text-[8px] px-1 py-0 rounded-full font-semibold" style={{background:'rgba(138,240,230,0.15)',color:'#8AF0E6'}}>
+                        {r.agent ? `${r.agent}:${r.role}` : r.role}
+                      </span>
+                    ))}
+                    {userRoles.length>3 && <span className="text-[8px] text-white/40">+{userRoles.length-3}</span>}
+                  </div>
+                </div>
+                <button onClick={handleLogout} className="text-[10px] text-white/60 hover:text-white border border-white/15 rounded-md px-2 py-0.5 transition">Logout</button>
+              </div>
+            </div>
+          </div>
+
+          <RbacToast toast={rbacToast} onDismiss={()=>setRbacToast(null)}/>
+
+          <div className="max-w-7xl mx-auto px-6 py-4">
+            {settingsOpen && isAdmin && <AdminPanel ui={ui}/>}
+            {!settingsOpen && activeKey && <AgentView key={activeKey} agentName={activeKey} ui={ui}/>}
+            {!settingsOpen && !activeKey && visibleTabs.length===0 && <div className="text-center text-gray-400 py-16 bg-white rounded-lg border border-gray-100">No agents visible for your role. Contact an admin to get access.</div>}
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

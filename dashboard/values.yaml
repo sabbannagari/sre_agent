@@ -1,0 +1,57 @@
+# Agentic Alert Dashboard - UI Chart
+
+# -- Container image (nginx serves static React UI)
+image:
+  repository: nginx
+  tag: "alpine"
+  pullPolicy: IfNotPresent
+
+# -- Service port
+service:
+  port: 8000
+  type: ClusterIP
+
+# -- API service reference (for ingress routing)
+api:
+  serviceName: "alert-api"
+  port: 8000
+
+# -- Ingress configuration
+ingress:
+  enabled: true
+  className: nginx-internal
+  host: {{APP_HOSTNAME}}
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTP"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+  tls:
+    enabled: true
+    secretName: wildcard-certs
+
+# -- Replica count
+replicaCount: 1
+
+# -- Pod resources
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+# -- Readiness probe
+readinessProbe:
+  path: /health
+  initialDelaySeconds: 5
+  periodSeconds: 10
+
+# -- Liveness probe
+livenessProbe:
+  path: /health
+  initialDelaySeconds: 5
+  periodSeconds: 30
+
+# -- Override names
+nameOverride: ""
+fullnameOverride: ""

@@ -1,0 +1,137 @@
+{
+  "version": "2.0",
+
+  "role_hierarchy": ["super_admin", "system_reader", "admin", "writer", "reader"],
+
+  "roles": {
+    "super_admin": {
+      "display_name": "Super Admin",
+      "scope": "system",
+      "description": "Full control over the entire system",
+      "badge_color": "#ef4444",
+      "inherits": [],
+      "implied_agent_access": "all",
+      "permissions": [
+        "agents.create", "agents.delete", "agents.configure", "agents.configure_own", "agents.export",
+        "users.list_all", "users.list_agent",
+        "users.invite_any_role", "users.invite_agent",
+        "users.change_any_role", "users.change_agent_role",
+        "users.delete",
+        "oauth.configure", "smtp.configure", "system.settings",
+        "environments.read",
+        "environments.create_any", "environments.create_own",
+        "environments.edit_any", "environments.edit_own",
+        "environments.delete_any", "environments.delete_own",
+        "environment_groups.read",
+        "environment_groups.create_any", "environment_groups.create_own",
+        "environment_groups.edit_any", "environment_groups.edit_own",
+        "environment_groups.delete_any", "environment_groups.delete_own",
+        "alerts.read", "alerts.write", "alerts.resolve", "alerts.promote",
+        "runbooks.read", "runbooks.write",
+        "test_runs.read", "test_runs.execute",
+        "execution_logs.read",
+        "rbac.configure"
+      ]
+    },
+    "system_reader": {
+      "display_name": "System Reader",
+      "scope": "system",
+      "description": "Read-only access to all agents",
+      "badge_color": "#6b7280",
+      "inherits": [],
+      "implied_agent_access": "all",
+      "permissions": [
+        "alerts.read", "runbooks.read", "test_runs.read", "execution_logs.read",
+        "environments.read", "environment_groups.read"
+      ]
+    },
+    "admin": {
+      "display_name": "Agent Admin",
+      "scope": "agent",
+      "description": "Full admin for assigned agent, read-only for others",
+      "badge_color": "#8b5cf6",
+      "inherits": ["writer"],
+      "implied_agent_access": "all_read",
+      "permissions": [
+        "users.list_agent", "users.invite_agent", "users.change_agent_role",
+        "agents.configure_own",
+        "environments.create_own", "environments.edit_own", "environments.delete_own",
+        "environment_groups.create_own", "environment_groups.edit_own", "environment_groups.delete_own"
+      ]
+    },
+    "writer": {
+      "display_name": "Agent Writer",
+      "scope": "agent",
+      "description": "Edit and promote for assigned agent, read-only for others",
+      "badge_color": "#10b981",
+      "inherits": ["reader"],
+      "implied_agent_access": "all_read",
+      "permissions": [
+        "alerts.write", "alerts.resolve", "alerts.promote",
+        "runbooks.write", "test_runs.execute"
+      ]
+    },
+    "reader": {
+      "display_name": "Agent Reader",
+      "scope": "agent",
+      "description": "Read-only for assigned agent only",
+      "badge_color": "#3b82f6",
+      "inherits": [],
+      "implied_agent_access": "own_only",
+      "permissions": [
+        "alerts.read", "runbooks.read", "test_runs.read",
+        "execution_logs.read", "environments.read", "environment_groups.read"
+      ]
+    }
+  },
+
+  "permissions": {
+    "agents.create":                { "description": "Create new agents",                           "resource": "agents",             "action": "create" },
+    "agents.delete":                { "description": "Delete agents",                               "resource": "agents",             "action": "delete" },
+    "agents.configure":             { "description": "Configure any agent",                         "resource": "agents",             "action": "write" },
+    "agents.configure_own":         { "description": "Configure own agent",                         "resource": "agents",             "action": "write",   "scope_check": "own_agent" },
+    "agents.export":                { "description": "Export agent configs as values.yaml",         "resource": "agents",             "action": "read" },
+    "users.list_all":               { "description": "List all users across system",                "resource": "users",              "action": "read" },
+    "users.list_agent":             { "description": "List users for own agent",                    "resource": "users",              "action": "read",    "scope_check": "own_agent" },
+    "users.invite_any_role":        { "description": "Invite user with any role",                   "resource": "users",              "action": "create" },
+    "users.invite_agent":           { "description": "Invite user as reader for own agent",         "resource": "users",              "action": "create",  "scope_check": "own_agent" },
+    "users.change_any_role":        { "description": "Change any user role",                        "resource": "users",              "action": "write" },
+    "users.change_agent_role":      { "description": "Change role within own agent",                "resource": "users",              "action": "write",   "scope_check": "own_agent" },
+    "users.delete":                 { "description": "Delete users",                                "resource": "users",              "action": "delete" },
+    "oauth.configure":              { "description": "Configure OAuth providers",                   "resource": "oauth",              "action": "write" },
+    "smtp.configure":               { "description": "Configure SMTP settings",                     "resource": "smtp",               "action": "write" },
+    "system.settings":              { "description": "Manage system-wide settings",                 "resource": "system",             "action": "write" },
+    "rbac.configure":               { "description": "Edit RBAC configuration",                     "resource": "rbac",               "action": "write" },
+    "alerts.read":                  { "description": "View alerts",                                 "resource": "alerts",             "action": "read" },
+    "alerts.write":                 { "description": "Edit alert resolutions",                      "resource": "alerts",             "action": "write" },
+    "alerts.resolve":               { "description": "Resolve/close alerts",                        "resource": "alerts",             "action": "write" },
+    "alerts.promote":               { "description": "Promote remediation to environments",         "resource": "alerts",             "action": "execute" },
+    "runbooks.read":                { "description": "View runbooks",                               "resource": "runbooks",           "action": "read" },
+    "runbooks.write":               { "description": "Edit runbook templates",                      "resource": "runbooks",           "action": "write" },
+    "test_runs.read":               { "description": "View test results",                           "resource": "test_runs",          "action": "read" },
+    "test_runs.execute":            { "description": "Run tests in environments",                   "resource": "test_runs",          "action": "execute" },
+    "execution_logs.read":          { "description": "View execution logs",                         "resource": "execution_logs",     "action": "read" },
+    "environments.read":            { "description": "View environments",                           "resource": "environments",       "action": "read" },
+    "environments.create_any":      { "description": "Create environments for any agent",           "resource": "environments",       "action": "create" },
+    "environments.create_own":      { "description": "Create environments for own agent",           "resource": "environments",       "action": "create",  "scope_check": "own_agent" },
+    "environments.edit_any":        { "description": "Edit any environment",                        "resource": "environments",       "action": "write" },
+    "environments.edit_own":        { "description": "Edit own agent environments",                 "resource": "environments",       "action": "write",   "scope_check": "own_agent" },
+    "environments.delete_any":      { "description": "Delete any environment",                      "resource": "environments",       "action": "delete" },
+    "environments.delete_own":      { "description": "Delete own agent environments",               "resource": "environments",       "action": "delete",  "scope_check": "own_agent" },
+    "environment_groups.read":      { "description": "View environment groups",                     "resource": "environment_groups", "action": "read" },
+    "environment_groups.create_any":{ "description": "Create groups for any agent",                 "resource": "environment_groups", "action": "create" },
+    "environment_groups.create_own":{ "description": "Create groups for own agent",                 "resource": "environment_groups", "action": "create",  "scope_check": "own_agent" },
+    "environment_groups.edit_any":  { "description": "Edit any group",                              "resource": "environment_groups", "action": "write" },
+    "environment_groups.edit_own":  { "description": "Edit own agent groups",                       "resource": "environment_groups", "action": "write",   "scope_check": "own_agent" },
+    "environment_groups.delete_any":{ "description": "Delete any group",                            "resource": "environment_groups", "action": "delete" },
+    "environment_groups.delete_own":{ "description": "Delete own agent groups",                     "resource": "environment_groups", "action": "delete",  "scope_check": "own_agent" }
+  },
+
+  "defaults": {
+    "new_user_role": "reader",
+    "agent_admin_can_invite_max_role": "admin",
+    "first_user_role": "super_admin",
+    "token_expiry_hours": 24,
+    "force_relogin_on_role_change": true
+  }
+}

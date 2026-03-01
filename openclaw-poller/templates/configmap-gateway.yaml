@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "openclaw-poller.fullname" . }}-gateway-config
+  labels:
+    {{- include "openclaw-poller.labels" . | nindent 4 }}
+data:
+  openclaw.json: |
+    {
+      "commands": {
+        "native": "auto",
+        "nativeSkills": "auto",
+        "restart": true,
+        "ownerDisplay": "raw"
+      },
+      "gateway": {
+        "mode": "local",
+        "controlUi": {
+          "allowedOrigins": [
+            "http://{{ include "openclaw-poller.fullname" . }}-gateway.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.gateway.port }}",
+            "http://localhost:{{ .Values.gateway.port }}"
+          ]
+        }
+      },
+      "meta": {
+        "lastTouchedVersion": "2026.2.26"
+      }
+    }
